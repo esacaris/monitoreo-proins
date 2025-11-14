@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Outlet, Link } from 'react-router-dom'
+import { Outlet, Link, useNavigate } from 'react-router-dom'
 import {
   AppBar,
   Box,
+  Button,
   CssBaseline,
   Drawer,
   IconButton,
@@ -22,7 +23,9 @@ import {
   ShoppingCart as ShoppingCartIcon,
   Inventory as InventoryIcon,
   Description as DescriptionIcon,
+  Logout as LogoutIcon,
 } from '@mui/icons-material'
+import { useAuth } from '../context/AuthContext'
 
 const drawerWidth = 240
 
@@ -37,9 +40,16 @@ const menuItems = [
 
 export default function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const { user, logout } = useAuth()
+  const navigate = useNavigate()
 
   const handleDrawerToggle = () => {
     setMobileOpen(!mobileOpen)
+  }
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login')
   }
 
   const drawer = (
@@ -82,9 +92,15 @@ export default function Layout() {
           >
             <MenuIcon />
           </IconButton>
-          <Typography variant="h6" noWrap component="div">
+          <Typography variant="h6" noWrap component="div" sx={{ flexGrow: 1 }}>
             Sistema de Gestión de Proyectos de Investigación
           </Typography>
+          <Typography variant="body2" sx={{ mr: 2 }}>
+            {user?.full_name || user?.username} ({user?.role})
+          </Typography>
+          <Button color="inherit" onClick={handleLogout} startIcon={<LogoutIcon />}>
+            Salir
+          </Button>
         </Toolbar>
       </AppBar>
       <Box

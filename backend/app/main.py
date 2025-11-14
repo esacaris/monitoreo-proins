@@ -10,8 +10,8 @@ from app.core.config import settings
 from app.db.session import engine
 from app.db.base import Base
 
-# Importar routers (se crearán después)
-# from app.api.endpoints import auth, proyectos, hitos, actividades, gastos, inventarios, informes, compras, documentos
+# Importar routers
+from app.api.endpoints import auth, proyectos, hitos, actividades, gastos, inventarios, informes, compras, documentos, importacion
 
 # Crear tablas
 Base.metadata.create_all(bind=engine)
@@ -57,16 +57,17 @@ async def health_check():
     return {"status": "healthy"}
 
 
-# Incluir routers (comentados por ahora, se activarán cuando se creen)
-# app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["auth"])
-# app.include_router(proyectos.router, prefix=f"{settings.API_V1_STR}/proyectos", tags=["proyectos"])
-# app.include_router(hitos.router, prefix=f"{settings.API_V1_STR}/hitos", tags=["hitos"])
-# app.include_router(actividades.router, prefix=f"{settings.API_V1_STR}/actividades", tags=["actividades"])
-# app.include_router(gastos.router, prefix=f"{settings.API_V1_STR}/gastos", tags=["gastos"])
-# app.include_router(inventarios.router, prefix=f"{settings.API_V1_STR}/inventarios", tags=["inventarios"])
-# app.include_router(informes.router, prefix=f"{settings.API_V1_STR}/informes", tags=["informes"])
-# app.include_router(compras.router, prefix=f"{settings.API_V1_STR}/compras", tags=["compras"])
-# app.include_router(documentos.router, prefix=f"{settings.API_V1_STR}/documentos", tags=["documentos"])
+# Incluir routers
+app.include_router(auth.router, prefix=f"{settings.API_V1_STR}/auth", tags=["Autenticación"])
+app.include_router(proyectos.router, prefix=f"{settings.API_V1_STR}/proyectos", tags=["Proyectos"])
+app.include_router(hitos.router, prefix=f"{settings.API_V1_STR}/hitos", tags=["Hitos"])
+app.include_router(actividades.router, prefix=f"{settings.API_V1_STR}/actividades", tags=["Actividades"])
+app.include_router(gastos.router, prefix=f"{settings.API_V1_STR}/gastos", tags=["Gastos y Financiero"])
+app.include_router(inventarios.router, prefix=f"{settings.API_V1_STR}/inventarios", tags=["Inventarios"])
+app.include_router(informes.router, prefix=f"{settings.API_V1_STR}/informes", tags=["Informes"])
+app.include_router(compras.router, prefix=f"{settings.API_V1_STR}/compras", tags=["Compras y Servicios"])
+app.include_router(documentos.router, prefix=f"{settings.API_V1_STR}/documentos", tags=["Documentos"])
+app.include_router(importacion.router, prefix=f"{settings.API_V1_STR}/importacion", tags=["Importación Excel"])
 
 
 if __name__ == "__main__":

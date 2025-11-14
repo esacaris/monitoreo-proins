@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Box,
   Button,
@@ -7,17 +8,31 @@ import {
   TextField,
   Typography,
   Alert,
+  CircularProgress,
 } from '@mui/material'
+import { useAuth } from '../context/AuthContext'
 
 export default function Login() {
-  const [email, setEmail] = useState('')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const { login } = useAuth()
+  const navigate = useNavigate()
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    // TODO: Implementar lógica de autenticación
-    console.log('Login:', { email, password })
+    setError('')
+    setLoading(true)
+
+    try {
+      await login(username, password)
+      navigate('/')
+    } catch (err: any) {
+      setError(err.response?.data?.detail || 'Error al iniciar sesión')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -49,13 +64,13 @@ export default function Login() {
               margin="normal"
               required
               fullWidth
-              id="email"
-              label="Correo Electrónico"
-              name="email"
-              autoComplete="email"
+              id="username"
+              label="Usuario"
+              name="username"
+              autoComplete="username"
               autoFocus
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
             />
             <TextField
               margin="normal"
@@ -74,9 +89,13 @@ export default function Login() {
               fullWidth
               variant="contained"
               sx={{ mt: 3, mb: 2 }}
+              disabled={loading}
             >
-              Iniciar Sesión
+              {loading ? <CircularProgress size={24} /> : 'Iniciar Sesión'}
             </Button>
+            <Typography variant="body2" align="center" color="text.secondary">
+              Usuario: admin | Contraseña: admin123
+            </Typography>
           </Box>
         </Paper>
       </Box>

@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
-import { Box } from '@mui/material'
+import { Box, CircularProgress } from '@mui/material'
+import { AuthProvider, useAuth } from './context/AuthContext'
 
 // Pages
 import Login from './pages/Login'
@@ -23,25 +24,57 @@ const theme = createTheme({
   },
 })
 
-function App() {
-  // TODO: Implementar lógica de autenticación
-  const isAuthenticated = false
+// Protected Route Component
+const ProtectedRoute = ({ children }: { children: JSX.Element }) => {
+  const { isAuthenticated, loading } = useAuth()
+
+  if (loading) {
+    return (
+      <Box display="flex" justifyContent="center" alignItems="center" minHeight="100vh">
+        <CircularProgress />
+      </Box>
+    )
+  }
+
+  return isAuthenticated ? children : <Navigate to="/login" replace />
+}
+
+function AppRoutes() {
+  const { isAuthenticated } = useAuth()
 
   return (
-    <ThemeProvider theme={theme}>
-      <Box sx={{ display: 'flex' }}>
-        <Routes>
-          <Route path="/login" element={<Login />} />
+    <Routes>
+      <Route
+        path="/login"
+        element={isAuthenticated ? <Navigate to="/" replace /> : <Login />}
+      />
 
-          {/* Rutas protegidas */}
-          <Route element={<Layout />}>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/proyectos" element={<Proyectos />} />
-            <Route path="/proyectos/:id" element={<ProyectoDetalle />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
-      </Box>
+      {/* Rutas protegidas */}
+      <Route
+        element={
+          <ProtectedRoute>
+            <Layout />
+          </ProtectedRoute>
+        }
+      >
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/proyectos" element={<Proyectos />} />
+        <Route path="/proyectos/:id" element={<ProyectoDetalle />} />
+      </Route>
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+}
+
+function App() {
+  return (
+    <ThemeProvider theme={theme}>
+      <AuthProvider>
+        <Box sx={{ display: 'flex' }}>
+          <AppRoutes />
+        </Box>
+      </AuthProvider>
     </ThemeProvider>
   )
 }
