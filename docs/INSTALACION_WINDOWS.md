@@ -9,33 +9,32 @@ Esta guía instala la plataforma en una laptop con Windows 10/11 que hace de ser
 
 ## Requisitos
 
-- **Laptop:** Windows 10 (22H2) u 11 de 64 bits, 8 GB de RAM (16 GB recomendado), 20 GB libres en disco y virtualización activada en la BIOS.
+- **Laptop:** Windows 10 (22H2) u 11 de 64 bits, conexión a internet durante la instalación, 8 GB de RAM (16 GB recomendado), 20 GB libres en disco y virtualización activada en la BIOS.
 - **Red:** la laptop debe estar en la red de la universidad (cable o WiFi), la misma desde la que los usuarios entrarán. Si está conectada con un cable directo solo al NAS, los demás no podrán entrar.
 - **Nextcloud:** una cuenta exclusiva para la plataforma (por ejemplo `plataforma`), creada por el administrador del NAS. Recomendado: con esa cuenta, en Nextcloud > Ajustes > Seguridad, crear una **contraseña de aplicación** y usarla en el instalador.
 
-## 1. Instalar Docker Desktop
-
-1. Descargar Docker Desktop desde https://www.docker.com/products/docker-desktop/ e instalarlo con la opción **WSL 2**.
-2. Reiniciar la laptop.
-3. Abrir Docker Desktop, aceptar los términos y esperar a que abajo diga **Engine running**.
-4. En Docker Desktop > Settings > General, dejar marcado **Start Docker Desktop when you sign in to your computer**.
-
-## 2. Descargar la plataforma
+## 1. Descargar la plataforma
 
 En GitHub, en la rama de la plataforma, usar **Code > Download ZIP** y descomprimirlo, por ejemplo en `C:\Plataforma`. (Si la laptop tiene Git, también puede clonarse.)
 
-## 3. Ejecutar el instalador
+## 2. Ejecutar el instalador
 
-Abrir la carpeta `windows` y hacer clic derecho en **instalar.bat > Ejecutar como administrador** (como administrador abre el puerto en el firewall automáticamente). El instalador:
+Abrir la carpeta `windows` y hacer doble clic en **instalar.bat**. Windows pedirá permiso de administrador: aceptar. El instalador hace todo lo siguiente:
 
-1. Comprueba que Docker Desktop esté funcionando.
-2. Pregunta el puerto (por defecto `8080`), la dirección de Nextcloud **de la red interna** (la misma que figura en la guía de acceso del NAS para usar dentro de la UNJBG), el usuario, la contraseña y la carpeta donde guardar (por defecto `Plataforma_Proyectos`).
-3. Genera las claves internas y guarda todo en `.env.servidor`. **No comparta ese archivo.**
-4. Construye e inicia la plataforma (la primera vez tarda 10–20 minutos).
-5. Comprueba que puede escribir en Nextcloud.
-6. Abre el puerto en el firewall y evita que la laptop se suspenda enchufada.
-7. Ofrece cargar datos de demostración.
-8. Muestra la dirección para entrar y la contraseña del usuario `admin`.
+1. **Revisa la laptop:** versión de Windows, memoria y que la virtualización esté activa. Si está desactivada, indica cómo activarla en la BIOS.
+2. **Instala WSL 2** si falta, y pide reiniciar.
+3. **Instala Docker Desktop** si falta (descarga de unos 600 MB) y pide reiniciar.
+4. Después de cada reinicio, **continúa solo** al iniciar sesión (vuelve a pedir el permiso de administrador).
+5. **Inicia Docker Desktop** y lo deja configurado para arrancar al iniciar sesión. La primera vez puede mostrar una ventana de bienvenida: aceptarla o cerrarla.
+6. Pregunta el puerto (por defecto `8080`), la dirección de Nextcloud **de la red interna** (la misma que figura en la guía de acceso del NAS para usar dentro de la UNJBG), el usuario, la contraseña y la carpeta donde guardar (por defecto `Plataforma_Proyectos`).
+7. Genera las claves internas y guarda todo en `.env.servidor`. **No comparta ese archivo.**
+8. Construye e inicia la plataforma (la primera vez tarda 10–20 minutos).
+9. Comprueba que puede escribir en Nextcloud.
+10. Abre el puerto en el firewall y evita que la laptop se suspenda enchufada.
+11. Ofrece cargar datos de demostración.
+12. Muestra la dirección para entrar y la contraseña del usuario `admin`.
+
+En total, con los dos reinicios, la primera instalación toma entre 30 y 60 minutos según la conexión.
 
 Desde otras PC de la red se entra con `http://IP-DE-LA-LAPTOP:8080`. Para que esa dirección no cambie, pida al área de redes una IP fija (reserva DHCP) para la laptop.
 
@@ -83,9 +82,11 @@ El respaldo reemplaza todas las tablas por su contenido.
 
 | Problema | Solución |
 |---|---|
-| «Docker Desktop no está en ejecución» | Abrir Docker Desktop, esperar «Engine running» y volver a ejecutar el instalador. |
+| «La virtualización está desactivada» | Entrar a la BIOS/UEFI al encender la laptop (F2, F10, Supr o Esc según la marca), activar Intel VT-x o AMD-V/SVM y volver a ejecutar el instalador. |
+| «Docker Desktop no terminó de iniciar» | Abrir Docker Desktop, esperar «Engine running» y volver a ejecutar el instalador. |
+| La descarga de Docker Desktop falla | Descargarlo a mano desde https://www.docker.com/products/docker-desktop/, instalarlo, reiniciar y volver a ejecutar el instalador. |
 | «ERROR de almacenamiento» | Revisar dirección, usuario y contraseña de Nextcloud en `.env.servidor` (desde la laptop, la dirección debe abrir Nextcloud en el navegador) y ejecutar `instalar.bat` de nuevo. |
-| Otras PC no pueden entrar | Ejecutar `instalar.bat` como administrador (firewall), comprobar que estén en la misma red y usar la IP que muestra el instalador. |
+| Otras PC no pueden entrar | Comprobar que estén en la misma red, usar la IP que muestra el instalador y que el puerto esté permitido en el Firewall de Windows. |
 | Subir un documento da error 502 | El NAS no responde: comprobar que esté encendido y que Nextcloud abra en el navegador. |
 | Olvidé la contraseña de `admin` | Está en `.env.servidor` (`ADMIN_PASSWORD`) solo si no se cambió; si se cambió, otro usuario Monitor puede restablecerla desde Usuarios. |
 
