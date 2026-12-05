@@ -68,9 +68,8 @@ yarn-error.log*
 
 # Uploads and media
 /backend/uploads/*
-/backend/media/*
+/backend/respaldos/
 !/backend/uploads/.gitkeep
-!/backend/media/.gitkeep
 
 # Temporary files
 *.tmp
@@ -78,8 +77,8 @@ yarn-error.log*
 *.swp
 
 # Docker
-.dockerignore
 docker-compose.override.yml
+.env.servidor
 
 # Coverage
 htmlcov/

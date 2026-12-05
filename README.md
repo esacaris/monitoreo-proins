@@ -13,7 +13,8 @@ Aplicación web para registrar y monitorear los proyectos de investigación de l
 - **Compras y servicios**: seguimiento del expediente por las 11 oficinas, en orden, con fechas de ingreso y salida, días en cada oficina, responsable, observaciones, rechazo y reapertura. Cada cambio queda registrado en un historial.
 - **Presupuesto**: programado vs. ejecutado, saldo y porcentaje de ejecución; registro de gastos con O/S–O/C, SIAF y fase.
 - **Inventarios**: materiales, bienes duraderos e insumos de laboratorio.
-- **Documentos**: oficios, cartas, informes, contratos, etc. Solo se descargan con sesión iniciada y permiso sobre el proyecto.
+- **Documentos**: oficios, cartas, informes, contratos, etc., guardados en disco o en Nextcloud por proyecto y tipo. Solo se descargan con sesión iniciada y permiso sobre el proyecto.
+- **Respaldos**: copia diaria de la base de datos (y a Nextcloud si está configurado).
 - **Dashboard**: avance físico, ejecución presupuestal y compras en trámite por proyecto.
 
 ### Flujo de compras
@@ -52,6 +53,10 @@ docker compose up -d
 
 Detalles, ejecución sin Docker y producción en [INSTALL.md](INSTALL.md).
 
+### Laptop con Windows y NAS con Nextcloud
+
+Para instalarla en una laptop con Windows que guarda los documentos y respaldos en Nextcloud, siga [docs/INSTALACION_WINDOWS.md](docs/INSTALACION_WINDOWS.md) (instalador `windows/instalar.bat`).
+
 ## Pruebas
 
 ```bash
@@ -65,7 +70,7 @@ Las pruebas usan SQLite por defecto. Para correrlas contra PostgreSQL, defina `D
 ## Pendiente
 
 - **Validar la Matriz de Hitos y el Informe Trimestral con archivos reales.** El Plan Operativo ya se ajustó a un formato real de la UNJBG; los otros dos importadores se basan en la descripción de los formatos.
-- **Integración con Google Drive.** Hoy los documentos se guardan en el disco del servidor (`UPLOAD_DIR`).
+- **Google Drive.** Los documentos se guardan en disco o en Nextcloud (`STORAGE_BACKEND`); Google Drive no está implementado.
 - **Informes en PDF/Excel.** `app/services/report_generator.py` tiene un borrador que aún no está conectado a ningún endpoint.
 - **Migraciones de base de datos** (Alembic). Las tablas se crean al arrancar; cambios en los modelos requieren migrar a mano.
 - Edición de hitos, actividades e informes por hito desde la interfaz (hoy se cargan por importación o por la API).

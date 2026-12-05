@@ -1,0 +1,73 @@
+# Instalación en un equipo servidor (por ejemplo, la laptop conectada al NAS).
+# La crea y la usa windows/instalar.bat; la configuración está en .env.servidor.
+#   docker compose -f docker-compose.servidor.yml --env-file .env.servidor up -d --build
+name: monitoreo-proins
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD}@db:5432/monitoreo_proins
+  SECRET_KEY: ${SECRET_KEY:?Falta SECRET_KEY}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+  ENVIRONMENT: production
+  CORS_ORIGINS: http://localhost
+  UPLOAD_DIR: /data/uploads
+  BACKUP_DIR: /data/respaldos
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+  NEXTCLOUD_URL: ${NEXTCLOUD_URL:-}
+  NEXTCLOUD_USER: ${NEXTCLOUD_USER:-}
+  NEXTCLOUD_PASSWORD: ${NEXTCLOUD_PASSWORD:-}
+  NEXTCLOUD_ROOT: ${NEXTCLOUD_ROOT:-Plataforma_Proyectos}
+  TZ: America/Lima
+
+services:
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: monitoreo_proins
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    image: monitoreo-proins-backend:local
+    restart: unless-stopped
+    environment: *backend-env
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+
+  respaldo:
+    image: monitoreo-proins-backend:local
+    pull_policy: never
+    restart: unless-stopped
+    command: python -m scripts.respaldo
+    environment: *backend-env
+    volumes:
+      - respaldos:/data/respaldos
+    depends_on:
+      backend:
+        condition: service_started
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    ports:
+      - "${PUERTO:-8080}:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  uploads:
+  respaldos:

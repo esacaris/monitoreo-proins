@@ -31,6 +31,18 @@ class Settings(BaseSettings):
     MAX_FILE_SIZE: int = 52428800  # 50MB
     UPLOAD_DIR: str = "uploads"
 
+    # Almacenamiento de documentos: "local" (UPLOAD_DIR) o "nextcloud" (WebDAV)
+    STORAGE_BACKEND: str = "local"
+    NEXTCLOUD_URL: str = ""
+    NEXTCLOUD_USER: str = ""
+    NEXTCLOUD_PASSWORD: str = ""
+    NEXTCLOUD_ROOT: str = "Plataforma_Proyectos"
+
+    # Respaldos de la base de datos
+    BACKUP_DIR: str = "respaldos"
+    BACKUP_KEEP: int = 14
+    BACKUP_HOUR: int = 2
+
     # Ambiente: development | production | test
     ENVIRONMENT: str = "development"
 

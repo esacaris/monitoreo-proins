@@ -103,7 +103,7 @@ def test_documentos_requieren_sesion_y_nombre_seguro(client, investigador, proye
     assert doc["archivo_nombre"] == "evil.txt"
     assert ".." not in doc["archivo_url"]
     assert os.path.dirname(os.path.realpath(doc["archivo_url"])) == os.path.realpath(
-        os.path.join(os.environ["UPLOAD_DIR"], str(proyecto["id"])))
+        os.path.join(os.environ["UPLOAD_DIR"], proyecto["codigo"], "Oficios"))
 
     assert client.get(f"/uploads/{proyecto['id']}/x").status_code == 404
     assert client.get(f"{API}/documentos/{doc['id']}/descargar").status_code == 401
@@ -287,3 +287,13 @@ def test_importar_informe_trimestral(client, investigador, proyecto):
     assert gastos[0]["importe_total"] == 1250.5 and gastos[0]["trimestre"] == 1
     avances = client.get(f"{API}/informes/trimestral/{proyecto['id']}", headers=investigador).json()
     assert avances[0]["porcentaje_avance"] == 50
+
+
+def test_cargar_demo(client, admin):
+    from scripts import cargar_demo
+    cargar_demo.main()
+    proyectos = client.get(f"{API}/proyectos/estadisticas", headers=admin).json()["proyectos"]
+    demo = next(p for p in proyectos if p["codigo"] == "DEMO-2025-001")
+    assert demo["total_hitos"] == 4 and demo["compras_en_tramite"] == 2 and demo["presupuesto_programado"] == 258000
+    cargar_demo.main()
+    assert sum(p["codigo"] == "DEMO-2025-001" for p in client.get(f"{API}/proyectos/", headers=admin).json()) == 1
