@@ -93,9 +93,6 @@ export default function Login() {
             >
               {loading ? <CircularProgress size={24} /> : 'Iniciar Sesión'}
             </Button>
-            <Typography variant="body2" align="center" color="text.secondary">
-              Usuario: admin | Contraseña: admin123
-            </Typography>
           </Box>
         </Paper>
       </Box>

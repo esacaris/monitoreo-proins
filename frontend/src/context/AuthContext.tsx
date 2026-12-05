@@ -37,7 +37,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [])
 
   const login = async (username: string, password: string) => {
-    await authService.login({ username, password })
+    await authService.login(username, password)
     const currentUser = await authService.getCurrentUser()
     setUser(currentUser)
   }

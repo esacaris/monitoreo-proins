@@ -1,7 +1,12 @@
 import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
 import {
+  Alert,
   Box,
   Button,
+  Chip,
+  CircularProgress,
   Paper,
   Table,
   TableBody,
@@ -10,104 +15,116 @@ import {
   TableHead,
   TableRow,
   Typography,
-  Chip,
 } from '@mui/material'
 import { Add as AddIcon } from '@mui/icons-material'
-import { useNavigate } from 'react-router-dom'
-
-// Datos de ejemplo
-const proyectosEjemplo = [
-  {
-    id: 1,
-    codigo: 'PROINS-2024-001',
-    titulo: 'Desarrollo de Materiales Perovskitas para Almacenamiento de Hidrógeno',
-    estado: 'en_ejecucion',
-    avance: 45,
-  },
-  {
-    id: 2,
-    codigo: 'PROINS-2024-002',
-    titulo: 'Estudio de Nanomateriales para Aplicaciones Energéticas',
-    estado: 'en_ejecucion',
-    avance: 68,
-  },
-  {
-    id: 3,
-    codigo: 'PROINS-2024-003',
-    titulo: 'Investigación en Sistemas de Energía Renovable',
-    estado: 'en_ejecucion',
-    avance: 32,
-  },
-]
+import FormDialog, { Field, FormValues } from '../components/FormDialog'
+import { proyectosApi, usuariosApi } from '../services/proyectoService'
+import { errorMessage } from '../services/api'
+import { useAuth } from '../context/AuthContext'
+import { ESTADO_PROYECTO, fecha } from '../utils/format'
 
 export default function Proyectos() {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { user } = useAuth()
+  const esMonitor = user?.role === 'monitor'
+  const [dialogo, setDialogo] = useState(false)
 
-  const getEstadoColor = (estado: string) => {
-    switch (estado) {
-      case 'en_ejecucion':
-        return 'success'
-      case 'finalizado':
-        return 'default'
-      case 'suspendido':
-        return 'warning'
-      default:
-        return 'default'
-    }
+  const { data: proyectos, isLoading, error } = useQuery({ queryKey: ['proyectos'], queryFn: proyectosApi.listar })
+  const { data: usuarios } = useQuery({ queryKey: ['usuarios'], queryFn: usuariosApi.listar, enabled: esMonitor })
+
+  const investigadores = (usuarios ?? []).filter((u) => u.role === 'usuario' && u.is_active)
+
+  const campos: Field[] = [
+    { name: 'codigo', label: 'Código', required: true, helperText: 'Ej.: PROINS-2024-001' },
+    { name: 'titulo', label: 'Título', required: true, type: 'textarea' },
+    { name: 'facultad', label: 'Facultad' },
+    { name: 'linea_investigacion', label: 'Línea de investigación' },
+    { name: 'laboratorio', label: 'Laboratorio' },
+    { name: 'fecha_inicio', label: 'Fecha de inicio', type: 'date', required: true },
+    { name: 'fecha_fin', label: 'Fecha de fin', type: 'date', required: true },
+    { name: 'objetivo_general', label: 'Objetivo general', type: 'textarea' },
+    ...(esMonitor
+      ? [{
+          name: 'investigador',
+          label: 'Investigador principal',
+          type: 'select' as const,
+          options: investigadores.map((u) => ({ value: u.id, label: u.full_name || u.username })),
+          helperText: 'Tendrá acceso al proyecto. Puede asignarlo después.',
+        }]
+      : []),
+  ]
+
+  const crear = async (v: FormValues) => {
+    const investigador = investigadores.find((u) => String(u.id) === String(v.investigador))
+    const nuevo = await proyectosApi.crear({
+      codigo: String(v.codigo),
+      titulo: String(v.titulo),
+      facultad: (v.facultad as string) || undefined,
+      linea_investigacion: (v.linea_investigacion as string) || undefined,
+      laboratorio: (v.laboratorio as string) || undefined,
+      objetivo_general: (v.objetivo_general as string) || undefined,
+      fecha_inicio: String(v.fecha_inicio),
+      fecha_fin: String(v.fecha_fin),
+      equipo: investigador
+        ? [{ usuario_id: investigador.id, nombre: investigador.full_name || investigador.username, rol: 'investigador_principal' }]
+        : [],
+    })
+    await queryClient.invalidateQueries({ queryKey: ['proyectos'] })
+    await queryClient.invalidateQueries({ queryKey: ['estadisticas'] })
+    navigate(`/proyectos/${nuevo.id}`)
   }
 
   return (
     <Box>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-        <Typography variant="h4">
-          Proyectos de Investigación
-        </Typography>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={() => navigate('/proyectos/nuevo')}
-        >
-          Nuevo Proyecto
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3} gap={2} flexWrap="wrap">
+        <Typography variant="h4">Proyectos de Investigación</Typography>
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDialogo(true)}>
+          Nuevo proyecto
         </Button>
       </Box>
 
-      <TableContainer component={Paper}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Código</TableCell>
-              <TableCell>Título</TableCell>
-              <TableCell>Estado</TableCell>
-              <TableCell>Avance</TableCell>
-              <TableCell>Acciones</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {proyectosEjemplo.map((proyecto) => (
-              <TableRow
-                key={proyecto.id}
-                hover
-                sx={{ cursor: 'pointer' }}
-                onClick={() => navigate(`/proyectos/${proyecto.id}`)}
-              >
-                <TableCell>{proyecto.codigo}</TableCell>
-                <TableCell>{proyecto.titulo}</TableCell>
-                <TableCell>
-                  <Chip
-                    label="En Ejecución"
-                    color={getEstadoColor(proyecto.estado)}
-                    size="small"
-                  />
-                </TableCell>
-                <TableCell>{proyecto.avance}%</TableCell>
-                <TableCell>
-                  <Button size="small">Ver Detalles</Button>
-                </TableCell>
+      {isLoading && <CircularProgress />}
+      {error && <Alert severity="error">{errorMessage(error, 'No se pudieron cargar los proyectos')}</Alert>}
+      {proyectos && proyectos.length === 0 && (
+        <Paper sx={{ p: 3 }}>
+          <Typography color="text.secondary">
+            {esMonitor ? 'Aún no hay proyectos registrados.' : 'Aún no participa en ningún proyecto. Cree uno o pida al Monitor que lo agregue al equipo.'}
+          </Typography>
+        </Paper>
+      )}
+      {proyectos && proyectos.length > 0 && (
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Código</TableCell>
+                <TableCell>Título</TableCell>
+                <TableCell>Facultad</TableCell>
+                <TableCell>Estado</TableCell>
+                <TableCell>Inicio</TableCell>
+                <TableCell>Fin</TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {proyectos.map((p) => (
+                <TableRow key={p.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/proyectos/${p.id}`)}>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{p.codigo}</TableCell>
+                  <TableCell>{p.titulo}</TableCell>
+                  <TableCell>{p.facultad || '—'}</TableCell>
+                  <TableCell>
+                    <Chip size="small" label={ESTADO_PROYECTO[p.estado]?.label ?? p.estado} color={ESTADO_PROYECTO[p.estado]?.color} />
+                  </TableCell>
+                  <TableCell>{fecha(p.fecha_inicio)}</TableCell>
+                  <TableCell>{fecha(p.fecha_fin)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+
+      <FormDialog open={dialogo} title="Nuevo proyecto" fields={campos} submitLabel="Crear proyecto" onClose={() => setDialogo(false)} onSubmit={crear} />
     </Box>
   )
 }

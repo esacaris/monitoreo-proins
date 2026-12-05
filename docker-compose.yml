@@ -1,5 +1,4 @@
-version: '3.8'
-
+# Entorno de desarrollo. Copie .env.example a .env y complete los valores antes de iniciar.
 services:
   db:
     image: postgres:15-alpine
@@ -7,9 +6,7 @@ services:
     environment:
       POSTGRES_DB: monitoreo_proins
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres123
-    ports:
-      - "5432:5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -25,18 +22,17 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: monitoreo-proins-backend
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: sh -c "python init_db.py && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     environment:
-      DATABASE_URL: postgresql://postgres:postgres123@db:5432/monitoreo_proins
-      SECRET_KEY: "tu-secret-key-super-segura-cambiar-en-produccion"
-      ALGORITHM: HS256
-      ACCESS_TOKEN_EXPIRE_MINUTES: 30
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/monitoreo_proins
+      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY en .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      CORS_ORIGINS: http://localhost:3000
+      ENVIRONMENT: development
     ports:
       - "8000:8000"
     volumes:
       - ./backend:/app
-      - ./backend/uploads:/app/uploads
-      - ./backend/media:/app/media
     depends_on:
       db:
         condition: service_healthy
@@ -49,7 +45,7 @@ services:
       dockerfile: Dockerfile
     container_name: monitoreo-proins-frontend
     environment:
-      REACT_APP_API_URL: http://localhost:8000
+      VITE_API_URL: http://localhost:8000/api/v1
     ports:
       - "3000:3000"
     volumes:

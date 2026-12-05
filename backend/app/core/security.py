@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.user import User
+from app.models.user import User, UserRole
 
 # Contexto de encriptación
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -68,8 +68,9 @@ async def get_current_user(
     )
 
     payload = decode_token(token)
-    user_id: int = payload.get("sub")
-    if user_id is None:
+    try:
+        user_id = int(payload.get("sub"))
+    except (TypeError, ValueError):
         raise credentials_exception
 
     user = db.query(User).filter(User.id == user_id).first()
@@ -92,7 +93,7 @@ async def get_current_monitor(
     current_user: User = Depends(get_current_active_user)
 ) -> User:
     """Verificar que el usuario sea un Monitor"""
-    if current_user.role != "monitor":
+    if current_user.role != UserRole.MONITOR:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="No tiene permisos de Monitor"

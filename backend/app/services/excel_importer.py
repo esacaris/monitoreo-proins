@@ -1,268 +1,303 @@
 """
-Servicio de importación de archivos Excel
+Servicio de importación de archivos Excel de la UNJBG.
+
+Los formatos reales suelen tener títulos y celdas combinadas antes de la tabla, por eso
+cada hoja se lee sin encabezado y se busca la fila que contiene la columna clave.
+Los nombres de hojas y columnas se comparan normalizados (sin tildes, mayúsculas ni
+espacios extra), de modo que "Duración (meses)" y "DURACION (MESES)" coinciden.
 """
-import pandas as pd
-import openpyxl
-from typing import Dict, List, Any, Optional
+import re
+import unicodedata
 from datetime import date, datetime
+from typing import Any, Dict, List, Optional
+
+import openpyxl
+import pandas as pd
+
+HEADER_SEARCH_ROWS = 30
+
+
+def normalize(text: Any) -> str:
+    text = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode()
+    text = re.sub(r"[^a-z0-9%/()]+", " ", text.lower())
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class SheetTable:
+    """Filas de una tabla Excel con acceso por nombre de columna normalizado."""
+
+    def __init__(self, df: pd.DataFrame):
+        self.df = df
+
+    def rows(self):
+        for _, row in self.df.iterrows():
+            yield Row(row)
+
+
+class Row:
+    def __init__(self, row: pd.Series):
+        self.row = row
+
+    def get(self, *names: str) -> Any:
+        for name in names:
+            key = normalize(name)
+            if key in self.row.index:
+                value = self.row[key]
+                if isinstance(value, pd.Series):
+                    value = value.iloc[0]
+                if pd.notna(value) and str(value).strip() != "":
+                    return value
+        return None
+
+    def text(self, *names: str) -> Optional[str]:
+        value = self.get(*names)
+        return str(value).strip() if value is not None else None
+
+    def number(self, *names: str) -> Optional[float]:
+        value = self.get(*names)
+        if value is None:
+            return None
+        if isinstance(value, str):
+            value = value.replace("S/", "").replace(",", "").replace("%", "").strip()
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            match = re.search(r"-?\d+(\.\d+)?", str(value))
+            return float(match.group()) if match else None
+
+    def integer(self, *names: str) -> Optional[int]:
+        value = self.number(*names)
+        return int(round(value)) if value is not None else None
 
 
 class ExcelImporter:
     """Importador de archivos Excel de UNJBG"""
 
     @staticmethod
-    def detect_file_type(file_path: str) -> str:
-        """Detectar el tipo de archivo Excel basándose en las hojas"""
+    def sheet_names(file_path: str) -> List[str]:
         wb = openpyxl.load_workbook(file_path, read_only=True)
-        sheet_names = [s.lower() for s in wb.sheetnames]
+        try:
+            return list(wb.sheetnames)
+        finally:
+            wb.close()
 
-        if "anexo 5.1" in sheet_names or "5.2" in sheet_names:
+    @staticmethod
+    def find_sheet(file_path: str, *candidates: str) -> Optional[str]:
+        names = ExcelImporter.sheet_names(file_path)
+        by_norm = {normalize(n): n for n in names}
+        for cand in candidates:
+            if normalize(cand) in by_norm:
+                return by_norm[normalize(cand)]
+        for cand in candidates:
+            for norm, real in by_norm.items():
+                if normalize(cand) in norm:
+                    return real
+        return None
+
+    @staticmethod
+    def read_table(file_path: str, sheet: str, key_column: str) -> SheetTable:
+        """Lee la hoja usando como encabezado la primera fila que contiene `key_column`."""
+        raw = pd.read_excel(file_path, sheet_name=sheet, header=None)
+        key = normalize(key_column)
+        for idx in range(min(HEADER_SEARCH_ROWS, len(raw))):
+            cells = [normalize(v) if pd.notna(v) else "" for v in raw.iloc[idx]]
+            if key in cells:
+                df = raw.iloc[idx + 1:].copy()
+                df.columns = [c or f"col_{i}" for i, c in enumerate(cells)]
+                return SheetTable(df.dropna(how="all"))
+        raise ValueError(f"No se encontró la columna '{key_column}' en la hoja '{sheet}'")
+
+    @staticmethod
+    def detect_file_type(file_path: str) -> str:
+        names = [normalize(s) for s in ExcelImporter.sheet_names(file_path)]
+        if any(n in ("anexo 5 1", "5 2", "5 3") for n in names):
             return "plan_operativo"
-        elif "3.1" in sheet_names or "programacion de cumplimiento" in str(sheet_names).lower():
+        if "3 1" in names or any("programacion de cumplimiento" in n for n in names):
             return "matriz_hitos"
-        elif "trim (1)" in sheet_names or "trim (2)" in sheet_names:
+        if any(n.startswith("trim") or n.startswith("financiero tri") for n in names):
             return "informe_trimestral"
-        else:
-            return "unknown"
+        return "desconocido"
 
     @staticmethod
     def import_plan_operativo(file_path: str) -> Dict[str, Any]:
-        """
-        Importar Plan Operativo
-        Hojas: anexo 5.1, 5.2, 5.3, 5.4
-        """
-        result = {
-            "datos_generales": {},
-            "actividades": [],
-            "programacion_financiera": [],
-            "errores": []
-        }
+        """Hojas: anexo 5.1 (datos generales), 5.2 (actividades), 5.3/5.4 (programación financiera)"""
+        result = {"datos_generales": {}, "actividades": [], "programacion_financiera": [], "errores": []}
 
-        try:
-            # Leer datos generales (hoja 5.1)
+        sheet = ExcelImporter.find_sheet(file_path, "anexo 5.1", "5.1")
+        if sheet:
+            raw = pd.read_excel(file_path, sheet_name=sheet, header=None)
+            result["datos_generales"] = {
+                "objetivo_general": ExcelImporter._extract_value(raw, "objetivo general"),
+                "linea_investigacion": ExcelImporter._extract_value(raw, "linea de investigacion"),
+                "laboratorio": ExcelImporter._extract_value(raw, "laboratorio"),
+                "facultad": ExcelImporter._extract_value(raw, "facultad"),
+            }
+        else:
+            result["errores"].append("No se encontró la hoja 'anexo 5.1' (datos generales)")
+
+        sheet = ExcelImporter.find_sheet(file_path, "5.2")
+        if not sheet:
+            result["errores"].append("No se encontró la hoja '5.2' (actividades)")
+        else:
             try:
-                df_general = pd.read_excel(file_path, sheet_name="anexo 5.1", header=None)
-                # Extraer información clave (esto es un ejemplo, ajustar según estructura real)
-                result["datos_generales"] = {
-                    "objetivo_general": ExcelImporter._extract_value(df_general, "objetivo general"),
-                    "linea_investigacion": ExcelImporter._extract_value(df_general, "línea de investigación"),
-                    "laboratorio": ExcelImporter._extract_value(df_general, "laboratorio"),
-                    "facultad": ExcelImporter._extract_value(df_general, "facultad"),
-                }
+                for row in ExcelImporter.read_table(file_path, sheet, "Actividad").rows():
+                    descripcion = row.text("Actividad")
+                    if not descripcion:
+                        continue
+                    meses = [
+                        {"mes": m, "programado": True}
+                        for m in range(1, 37)
+                        if row.get(f"Mes {m}", f"M{m}", str(m)) is not None
+                    ]
+                    result["actividades"].append({
+                        "componente": row.integer("Componente"),
+                        "descripcion": descripcion,
+                        "unidad_medida": row.text("Unidad de medida"),
+                        "cantidad_meta": row.integer("Cantidad", "Meta"),
+                        "medio_verificacion": row.text("Medio de verificación"),
+                        "meses": meses,
+                    })
             except Exception as e:
-                result["errores"].append(f"Error en hoja 5.1: {str(e)}")
+                result["errores"].append(f"Hoja {sheet}: {e}")
 
-            # Leer programación técnica por actividades (hoja 5.2)
+        for nombre in ("5.3", "5.4"):
+            sheet = ExcelImporter.find_sheet(file_path, nombre)
+            if not sheet:
+                continue
             try:
-                df_actividades = pd.read_excel(file_path, sheet_name="5.2")
-                # Procesar actividades
-                for idx, row in df_actividades.iterrows():
-                    if pd.notna(row.get("Actividad")):
-                        actividad = {
-                            "componente": row.get("Componente"),
-                            "descripcion": str(row.get("Actividad")),
-                            "unidad_medida": row.get("Unidad de medida"),
-                            "cantidad_meta": int(row.get("Cantidad")) if pd.notna(row.get("Cantidad")) else None,
-                            "medio_verificacion": row.get("Medio de verificación"),
-                            "meses": []
-                        }
-
-                        # Extraer programación mensual
-                        for mes in range(1, 25):
-                            col_mes = f"Mes {mes}"
-                            if col_mes in df_actividades.columns:
-                                programado = pd.notna(row.get(col_mes)) and row.get(col_mes) != ""
-                                if programado:
-                                    actividad["meses"].append({
-                                        "mes": mes,
-                                        "programado": True
-                                    })
-
-                        result["actividades"].append(actividad)
-
+                for row in ExcelImporter.read_table(file_path, sheet, "Denominación del gasto").rows():
+                    denominacion = row.text("Denominación del gasto")
+                    if not denominacion:
+                        continue
+                    mensual = []
+                    for m in range(1, 37):
+                        monto = row.number(f"Mes {m}", f"M{m}")
+                        if monto and monto > 0:
+                            mensual.append({"mes": m, "monto": monto})
+                    result["programacion_financiera"].append({
+                        "clasificador": row.text("Clasificador"),
+                        "codigo": row.text("Código"),
+                        "denominacion_gasto": denominacion,
+                        "presupuesto_mensual": mensual,
+                    })
             except Exception as e:
-                result["errores"].append(f"Error en hoja 5.2: {str(e)}")
-
-            # Leer programación financiera (hojas 5.3 y 5.4)
-            for sheet in ["5.3", "5.4"]:
-                try:
-                    df_financiera = pd.read_excel(file_path, sheet_name=sheet)
-                    for idx, row in df_financiera.iterrows():
-                        if pd.notna(row.get("Denominación del gasto")):
-                            item = {
-                                "clasificador": row.get("Clasificador"),
-                                "codigo": row.get("Código"),
-                                "denominacion_gasto": str(row.get("Denominación del gasto")),
-                                "presupuesto_mensual": []
-                            }
-
-                            # Extraer montos mensuales
-                            for mes in range(1, 25):
-                                col_mes = f"MES {mes}"
-                                if col_mes in df_financiera.columns:
-                                    monto = row.get(col_mes)
-                                    if pd.notna(monto) and monto > 0:
-                                        item["presupuesto_mensual"].append({
-                                            "mes": mes,
-                                            "monto": float(monto)
-                                        })
-
-                            result["programacion_financiera"].append(item)
-
-                except Exception as e:
-                    result["errores"].append(f"Error en hoja {sheet}: {str(e)}")
-
-        except Exception as e:
-            result["errores"].append(f"Error general: {str(e)}")
+                result["errores"].append(f"Hoja {sheet}: {e}")
 
         return result
 
     @staticmethod
     def import_matriz_hitos(file_path: str) -> Dict[str, Any]:
-        """
-        Importar Matriz de Hitos
-        Hoja 3.1: Programación de cumplimiento de indicadores de hitos
-        """
-        result = {
-            "hitos": [],
-            "errores": []
-        }
+        """Hoja 3.1: Programación de cumplimiento de indicadores de hitos"""
+        result = {"hitos": [], "errores": []}
+        sheet = ExcelImporter.find_sheet(file_path, "3.1", "programacion de cumplimiento")
+        if not sheet:
+            result["errores"].append("No se encontró la hoja '3.1' (matriz de hitos)")
+            return result
 
         try:
-            df_hitos = pd.read_excel(file_path, sheet_name="3.1")
-
             hito_actual = None
-            for idx, row in df_hitos.iterrows():
-                # Detectar nuevo hito
-                if pd.notna(row.get("Hito")):
-                    if hito_actual:
-                        result["hitos"].append(hito_actual)
-
+            for row in ExcelImporter.read_table(file_path, sheet, "Hito").rows():
+                numero = row.integer("Hito")
+                if numero is not None:
                     hito_actual = {
-                        "numero_hito": int(row.get("Hito")),
-                        "duracion_meses": int(row.get("Duración (meses)")) if pd.notna(row.get("Duración (meses)")) else None,
-                        "fecha_inicio": ExcelImporter._parse_date(row.get("Fecha inicio")),
-                        "fecha_fin": ExcelImporter._parse_date(row.get("Fecha fin")),
-                        "indicadores": []
+                        "numero_hito": numero,
+                        "duracion_meses": row.integer("Duración (meses)", "Duración"),
+                        "fecha_inicio": ExcelImporter._parse_date(row.get("Fecha inicio", "Fecha de inicio")),
+                        "fecha_fin": ExcelImporter._parse_date(row.get("Fecha fin", "Fecha de fin")),
+                        "indicadores": [],
                     }
+                    result["hitos"].append(hito_actual)
 
-                # Agregar indicador al hito actual
-                if hito_actual and pd.notna(row.get("Indicador y resultados al hito")):
-                    indicador = {
-                        "n_indicador": str(row.get("N° de indicador")) if pd.notna(row.get("N° de indicador")) else None,
-                        "descripcion_indicador": str(row.get("Indicador y resultados al hito")),
-                        "cantidad_a_presentar": int(row.get("Cantidad a presentar")) if pd.notna(row.get("Cantidad a presentar")) else None,
-                        "medio_verificacion": row.get("Medios de verificación"),
-                        "porcentaje_avance_fisico": float(row.get("% avance físico")) if pd.notna(row.get("% avance físico")) else 0.0,
-                        "presupuesto_total": float(row.get("Total S/")) if pd.notna(row.get("Total S/")) else 0.0,
-                    }
-                    hito_actual["indicadores"].append(indicador)
-
-            # Agregar último hito
-            if hito_actual:
-                result["hitos"].append(hito_actual)
-
+                descripcion = row.text("Indicador y resultados al hito", "Indicador")
+                if hito_actual and descripcion:
+                    hito_actual["indicadores"].append({
+                        "n_indicador": row.text("N° de indicador", "N de indicador"),
+                        "descripcion_indicador": descripcion,
+                        "cantidad_a_presentar": row.integer("Cantidad a presentar"),
+                        "medio_verificacion": row.text("Medios de verificación"),
+                        "porcentaje_avance_fisico": row.number("% avance físico") or 0.0,
+                        "presupuesto_total": row.number("Total S/", "Total") or 0.0,
+                    })
         except Exception as e:
-            result["errores"].append(f"Error: {str(e)}")
+            result["errores"].append(f"Hoja {sheet}: {e}")
 
         return result
 
     @staticmethod
     def import_informe_trimestral(file_path: str) -> Dict[str, Any]:
-        """
-        Importar Informe Trimestral
-        Hojas: TRIM (1), TRIM (2), FINANCIERO TRI
-        """
-        result = {
-            "avances_tecnicos": [],
-            "gastos_trimestrales": [],
-            "errores": []
-        }
+        """Hojas: TRIM (n) para avance técnico y FINANCIERO TRI (n) para gastos"""
+        result = {"avances_tecnicos": [], "gastos_trimestrales": [], "errores": []}
+        names = ExcelImporter.sheet_names(file_path)
+        trim_sheets = [n for n in names if normalize(n).startswith("trim")]
+        fin_sheets = [n for n in names if normalize(n).startswith("financiero tri")]
+        if not trim_sheets and not fin_sheets:
+            result["errores"].append("No se encontraron hojas 'TRIM' ni 'FINANCIERO TRI'")
 
-        try:
-            # Leer avances técnicos
-            for sheet in ["TRIM (1)", "TRIM (2)"]:
-                try:
-                    df_trim = pd.read_excel(file_path, sheet_name=sheet)
+        for sheet in trim_sheets:
+            try:
+                for row in ExcelImporter.read_table(file_path, sheet, "Actividad").rows():
+                    actividad = row.text("Actividad")
+                    if not actividad:
+                        continue
+                    result["avances_tecnicos"].append({
+                        "nivel": row.text("Nivel"),
+                        "indicador": row.text("Indicador"),
+                        "actividad": actividad,
+                        "unidad_medida": row.text("Unidad de medida"),
+                        "meta_proyecto": row.integer("Meta del proyecto"),
+                        "meta_trimestre": row.integer("Meta del trimestre"),
+                        "valor_alcanzado": row.integer("Valor alcanzado"),
+                        "porcentaje_avance": row.integer("% de avance", "% avance") or 0,
+                        "observaciones": row.text("Observaciones"),
+                    })
+            except Exception as e:
+                result["errores"].append(f"Hoja {sheet}: {e}")
 
-                    for idx, row in df_trim.iterrows():
-                        if pd.notna(row.get("Actividad")):
-                            avance = {
-                                "nivel": row.get("Nivel"),
-                                "indicador": row.get("Indicador"),
-                                "actividad": str(row.get("Actividad")),
-                                "unidad_medida": row.get("Unidad de medida"),
-                                "meta_proyecto": int(row.get("Meta del proyecto")) if pd.notna(row.get("Meta del proyecto")) else None,
-                                "meta_trimestre": int(row.get("Meta del trimestre")) if pd.notna(row.get("Meta del trimestre")) else None,
-                                "valor_alcanzado": int(row.get("Valor alcanzado")) if pd.notna(row.get("Valor alcanzado")) else None,
-                                "porcentaje_avance": int(row.get("% de avance")) if pd.notna(row.get("% de avance")) else 0,
-                                "observaciones": row.get("Observaciones")
-                            }
-                            result["avances_tecnicos"].append(avance)
-                except Exception as e:
-                    result["errores"].append(f"Error en {sheet}: {str(e)}")
-
-            # Leer gastos financieros trimestrales
-            for sheet_name in ["FINANCIERO TRI", "FINANCIERO TRI (2)", "FINANCIERO TRI (3)", "FINANCIERO TRI (4)"]:
-                try:
-                    df_gastos = pd.read_excel(file_path, sheet_name=sheet_name)
-
-                    for idx, row in df_gastos.iterrows():
-                        if pd.notna(row.get("Descripción y/o objeto del gasto")):
-                            gasto = {
-                                "partida_presupuestal": row.get("Partida presupuestal"),
-                                "descripcion_gasto": str(row.get("Descripción y/o objeto del gasto")),
-                                "num_os_oc": row.get("N° O/S – O/C"),
-                                "fecha_os_oc": ExcelImporter._parse_date(row.get("Fecha de O/S – O/C")),
-                                "registro_siaf": row.get("Registro SIAF"),
-                                "fase": row.get("Fase"),
-                                "importe_total": float(row.get("Importe total")) if pd.notna(row.get("Importe total")) else 0.0
-                            }
-                            result["gastos_trimestrales"].append(gasto)
-
-                except:
-                    pass  # Puede que no existan todas las hojas
-
-        except Exception as e:
-            result["errores"].append(f"Error general: {str(e)}")
+        for sheet in fin_sheets:
+            try:
+                for row in ExcelImporter.read_table(file_path, sheet, "Descripción y/o objeto del gasto").rows():
+                    descripcion = row.text("Descripción y/o objeto del gasto")
+                    if not descripcion:
+                        continue
+                    result["gastos_trimestrales"].append({
+                        "partida_presupuestal": row.text("Partida presupuestal"),
+                        "descripcion_gasto": descripcion,
+                        "num_os_oc": row.text("N° O/S – O/C", "N° O/S - O/C", "N O/S O/C"),
+                        "fecha_os_oc": ExcelImporter._parse_date(row.get("Fecha de O/S – O/C", "Fecha de O/S - O/C")),
+                        "registro_siaf": row.text("Registro SIAF"),
+                        "fase": row.text("Fase"),
+                        "importe_total": row.number("Importe total") or 0.0,
+                    })
+            except Exception as e:
+                result["errores"].append(f"Hoja {sheet}: {e}")
 
         return result
 
     @staticmethod
     def _extract_value(df: pd.DataFrame, search_term: str) -> Optional[str]:
-        """Buscar un valor en un DataFrame no estructurado"""
-        search_term = search_term.lower()
-        for idx, row in df.iterrows():
-            for col in df.columns:
-                cell_value = str(row[col]).lower()
-                if search_term in cell_value:
-                    # Intentar obtener el valor de la celda siguiente
-                    next_col_idx = df.columns.get_loc(col) + 1
-                    if next_col_idx < len(df.columns):
-                        value = row[df.columns[next_col_idx]]
-                        if pd.notna(value):
-                            return str(value)
+        """Devuelve la primera celda no vacía a la derecha de la etiqueta buscada"""
+        term = normalize(search_term)
+        for _, row in df.iterrows():
+            values = list(row)
+            for i, cell in enumerate(values):
+                if pd.notna(cell) and term in normalize(cell):
+                    for value in values[i + 1:]:
+                        if pd.notna(value) and str(value).strip():
+                            return str(value).strip()
         return None
 
     @staticmethod
     def _parse_date(value) -> Optional[date]:
-        """Parsear fecha desde Excel"""
-        if pd.isna(value):
+        if value is None or (not isinstance(value, str) and pd.isna(value)):
             return None
-
         if isinstance(value, datetime):
             return value.date()
-
         if isinstance(value, date):
             return value
-
         if isinstance(value, str):
-            try:
-                return datetime.strptime(value, "%Y-%m-%d").date()
-            except:
+            for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
                 try:
-                    return datetime.strptime(value, "%d/%m/%Y").date()
-                except:
-                    return None
-
+                    return datetime.strptime(value.strip(), fmt).date()
+                except ValueError:
+                    continue
         return None

@@ -2,22 +2,71 @@
 Endpoints de Proyectos
 """
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
-from sqlalchemy.orm import Session
-from sqlalchemy import or_
 
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session
+
+from app.api.deps import check_project_access, is_monitor
 from app.core.security import get_current_active_user, get_current_monitor
 from app.db.session import get_db
+from app.models.compra import SolicitudCompra, EstadoSolicitud
+from app.models.gasto import Gasto, ProgramacionFinanciera
+from app.models.hito import Hito
+from app.models.proyecto import Proyecto, EquipoProyecto, RolEquipo, EstadoProyecto
 from app.models.user import User
-from app.models.proyecto import Proyecto, EquipoProyecto
 from app.schemas.proyecto import (
     ProyectoCreate,
     ProyectoUpdate,
     Proyecto as ProyectoSchema,
-    ProyectoList
+    ProyectoList,
+    EquipoProyectoCreate,
+    EquipoProyecto as EquipoSchema,
 )
 
 router = APIRouter()
+
+
+def _visible_query(db: Session, user: User):
+    query = db.query(Proyecto)
+    if not is_monitor(user):
+        query = query.join(EquipoProyecto).filter(EquipoProyecto.usuario_id == user.id)
+    return query
+
+
+def _resumen(proyecto: Proyecto, db: Session) -> dict:
+    programado = db.query(func.coalesce(func.sum(ProgramacionFinanciera.monto_programado), 0.0)).filter(
+        ProgramacionFinanciera.proyecto_id == proyecto.id).scalar()
+    ejecutado = db.query(func.coalesce(func.sum(Gasto.importe_total), 0.0)).filter(
+        Gasto.proyecto_id == proyecto.id).scalar()
+    avance_fisico = db.query(func.avg(Hito.porcentaje_avance_fisico)).filter(
+        Hito.proyecto_id == proyecto.id).scalar()
+
+    compras_por_estado = dict(
+        db.query(SolicitudCompra.estado, func.count(SolicitudCompra.id))
+        .filter(SolicitudCompra.proyecto_id == proyecto.id)
+        .group_by(SolicitudCompra.estado)
+        .all()
+    )
+
+    return {
+        "proyecto_id": proyecto.id,
+        "codigo": proyecto.codigo,
+        "titulo": proyecto.titulo,
+        "estado": proyecto.estado,
+        "total_hitos": len(proyecto.hitos),
+        "total_actividades": len(proyecto.actividades),
+        "total_gastos": len(proyecto.gastos),
+        "total_documentos": len(proyecto.documentos),
+        "total_compras": sum(compras_por_estado.values()),
+        "compras_en_tramite": compras_por_estado.get(EstadoSolicitud.EN_TRAMITE, 0),
+        "compras_completadas": compras_por_estado.get(EstadoSolicitud.COMPLETADA, 0),
+        "compras_rechazadas": compras_por_estado.get(EstadoSolicitud.RECHAZADA, 0),
+        "presupuesto_programado": round(programado, 2),
+        "monto_ejecutado": round(ejecutado, 2),
+        "porcentaje_ejecucion": round(ejecutado / programado * 100, 1) if programado else 0.0,
+        "avance_fisico": round(avance_fisico, 1) if avance_fisico is not None else 0.0,
+    }
 
 
 @router.get("/", response_model=List[ProyectoList])
@@ -25,104 +74,73 @@ def list_proyectos(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
     """Listar proyectos (Monitor ve todos, Usuario solo los suyos)"""
-    if current_user.role == "monitor":
-        proyectos = db.query(Proyecto).offset(skip).limit(limit).all()
-    else:
-        # Obtener proyectos donde el usuario es miembro del equipo
-        proyectos = (
-            db.query(Proyecto)
-            .join(EquipoProyecto)
-            .filter(EquipoProyecto.usuario_id == current_user.id)
-            .offset(skip)
-            .limit(limit)
-            .all()
-        )
+    return _visible_query(db, current_user).order_by(Proyecto.id.desc()).offset(skip).limit(limit).all()
 
-    return proyectos
+
+@router.get("/estadisticas")
+def estadisticas(db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    """Totales de los proyectos visibles para el usuario (dashboard)"""
+    resumenes = [_resumen(p, db) for p in _visible_query(db, current_user).order_by(Proyecto.id.desc()).all()]
+    programado = sum(r["presupuesto_programado"] for r in resumenes)
+    ejecutado = sum(r["monto_ejecutado"] for r in resumenes)
+    return {
+        "total_proyectos": len(resumenes),
+        "proyectos_en_ejecucion": sum(1 for r in resumenes if r["estado"] == EstadoProyecto.EN_EJECUCION),
+        "compras_en_tramite": sum(r["compras_en_tramite"] for r in resumenes),
+        "presupuesto_programado": round(programado, 2),
+        "monto_ejecutado": round(ejecutado, 2),
+        "porcentaje_ejecucion": round(ejecutado / programado * 100, 1) if programado else 0.0,
+        "proyectos": resumenes,
+    }
+
+
+@router.get("/search/", response_model=List[ProyectoList])
+def search_proyectos(q: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    """Buscar proyectos por código o título"""
+    return (
+        _visible_query(db, current_user)
+        .filter(or_(Proyecto.codigo.ilike(f"%{q}%"), Proyecto.titulo.ilike(f"%{q}%")))
+        .limit(10)
+        .all()
+    )
 
 
 @router.get("/{proyecto_id}", response_model=ProyectoSchema)
-def get_proyecto(
-    proyecto_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
-):
-    """Obtener un proyecto por ID"""
-    proyecto = db.query(Proyecto).filter(Proyecto.id == proyecto_id).first()
-    if not proyecto:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Proyecto no encontrado"
-        )
-
-    # Verificar permisos (Monitor ve todos, Usuario solo si es miembro del equipo)
-    if current_user.role != "monitor":
-        es_miembro = (
-            db.query(EquipoProyecto)
-            .filter(
-                EquipoProyecto.proyecto_id == proyecto_id,
-                EquipoProyecto.usuario_id == current_user.id
-            )
-            .first()
-        )
-        if not es_miembro:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No tiene permiso para ver este proyecto"
-            )
-
-    return proyecto
+def get_proyecto(proyecto_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    return check_project_access(proyecto_id, current_user, db)
 
 
 @router.post("/", response_model=ProyectoSchema, status_code=status.HTTP_201_CREATED)
 def create_proyecto(
     proyecto_in: ProyectoCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Crear nuevo proyecto"""
-    # Verificar que no exista un proyecto con el mismo código
-    existing = db.query(Proyecto).filter(Proyecto.codigo == proyecto_in.codigo).first()
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Ya existe un proyecto con este código"
-        )
+    """Crear proyecto. Si lo crea un investigador, queda como investigador principal."""
+    if db.query(Proyecto).filter(Proyecto.codigo == proyecto_in.codigo).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Ya existe un proyecto con este código")
+    if proyecto_in.fecha_fin < proyecto_in.fecha_inicio:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La fecha de fin es anterior a la de inicio")
 
-    # Crear proyecto
-    proyecto = Proyecto(
-        codigo=proyecto_in.codigo,
-        titulo=proyecto_in.titulo,
-        linea_investigacion=proyecto_in.linea_investigacion,
-        facultad=proyecto_in.facultad,
-        laboratorio=proyecto_in.laboratorio,
-        objetivo_general=proyecto_in.objetivo_general,
-        justificacion=proyecto_in.justificacion,
-        fecha_inicio=proyecto_in.fecha_inicio,
-        fecha_fin=proyecto_in.fecha_fin,
-        estado=proyecto_in.estado
-    )
+    equipo = list(proyecto_in.equipo or [])
+    if not is_monitor(current_user) and not any(m.usuario_id == current_user.id for m in equipo):
+        equipo.insert(0, EquipoProyectoCreate(
+            usuario_id=current_user.id,
+            nombre=current_user.full_name or current_user.username,
+            rol=RolEquipo.INVESTIGADOR_PRINCIPAL,
+        ))
+    _validar_usuarios(db, [m.usuario_id for m in equipo])
+
+    proyecto = Proyecto(**proyecto_in.model_dump(exclude={"equipo"}))
     db.add(proyecto)
-    db.flush()  # Para obtener el ID del proyecto
-
-    # Agregar equipo
-    for miembro_data in proyecto_in.equipo:
-        miembro = EquipoProyecto(
-            proyecto_id=proyecto.id,
-            usuario_id=miembro_data.usuario_id,
-            nombre=miembro_data.nombre,
-            rol=miembro_data.rol,
-            dedicacion_horas=miembro_data.dedicacion_horas,
-            dedicacion_porcentaje=miembro_data.dedicacion_porcentaje
-        )
-        db.add(miembro)
-
+    db.flush()
+    for miembro in equipo:
+        db.add(EquipoProyecto(proyecto_id=proyecto.id, **miembro.model_dump()))
     db.commit()
     db.refresh(proyecto)
-
     return proyecto
 
 
@@ -131,126 +149,76 @@ def update_proyecto(
     proyecto_id: int,
     proyecto_in: ProyectoUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Actualizar proyecto"""
-    proyecto = db.query(Proyecto).filter(Proyecto.id == proyecto_id).first()
-    if not proyecto:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Proyecto no encontrado"
-        )
-
-    # Verificar permisos
-    if current_user.role != "monitor":
-        es_miembro = (
-            db.query(EquipoProyecto)
-            .filter(
-                EquipoProyecto.proyecto_id == proyecto_id,
-                EquipoProyecto.usuario_id == current_user.id
-            )
-            .first()
-        )
-        if not es_miembro:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No tiene permiso para editar este proyecto"
-            )
-
-    # Actualizar campos
-    update_data = proyecto_in.dict(exclude_unset=True)
-    for field, value in update_data.items():
+    proyecto = check_project_access(proyecto_id, current_user, db)
+    for field, value in proyecto_in.model_dump(exclude_unset=True).items():
         setattr(proyecto, field, value)
-
+    if proyecto.fecha_fin < proyecto.fecha_inicio:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La fecha de fin es anterior a la de inicio")
     db.commit()
     db.refresh(proyecto)
-
     return proyecto
 
 
 @router.delete("/{proyecto_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_proyecto(
-    proyecto_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_monitor)  # Solo monitores pueden eliminar
-):
+def delete_proyecto(proyecto_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_monitor)):
     """Eliminar proyecto (solo Monitor)"""
-    proyecto = db.query(Proyecto).filter(Proyecto.id == proyecto_id).first()
-    if not proyecto:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Proyecto no encontrado"
-        )
-
+    proyecto = check_project_access(proyecto_id, current_user, db)
     db.delete(proyecto)
     db.commit()
 
-    return None
-
 
 @router.get("/{proyecto_id}/resumen")
-def get_proyecto_resumen(
+def get_proyecto_resumen(proyecto_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    """Indicadores del proyecto: avance físico, ejecución presupuestal, compras"""
+    return _resumen(check_project_access(proyecto_id, current_user, db), db)
+
+
+@router.post("/{proyecto_id}/equipo", response_model=EquipoSchema, status_code=status.HTTP_201_CREATED)
+def add_miembro(
     proyecto_id: int,
+    miembro_in: EquipoProyectoCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Obtener resumen completo del proyecto (dashboard)"""
-    proyecto = db.query(Proyecto).filter(Proyecto.id == proyecto_id).first()
-    if not proyecto:
+    check_project_access(proyecto_id, current_user, db)
+    _validar_usuarios(db, [miembro_in.usuario_id])
+    if db.query(EquipoProyecto).filter(
+        EquipoProyecto.proyecto_id == proyecto_id, EquipoProyecto.usuario_id == miembro_in.usuario_id
+    ).first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El usuario ya es miembro del equipo")
+    miembro = EquipoProyecto(proyecto_id=proyecto_id, **miembro_in.model_dump())
+    db.add(miembro)
+    db.commit()
+    db.refresh(miembro)
+    return miembro
+
+
+@router.delete("/{proyecto_id}/equipo/{miembro_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_miembro(
+    proyecto_id: int,
+    miembro_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    check_project_access(proyecto_id, current_user, db)
+    miembro = db.query(EquipoProyecto).filter(
+        EquipoProyecto.id == miembro_id, EquipoProyecto.proyecto_id == proyecto_id
+    ).first()
+    if not miembro:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Miembro no encontrado")
+    db.delete(miembro)
+    db.commit()
+
+
+def _validar_usuarios(db: Session, usuario_ids: List[int]) -> None:
+    if not usuario_ids:
+        return
+    existentes = {u for (u,) in db.query(User.id).filter(User.id.in_(usuario_ids)).all()}
+    faltantes = set(usuario_ids) - existentes
+    if faltantes:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Proyecto no encontrado"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Usuarios inexistentes: {', '.join(map(str, sorted(faltantes)))}",
         )
-
-    # Verificar permisos
-    if current_user.role != "monitor":
-        es_miembro = (
-            db.query(EquipoProyecto)
-            .filter(
-                EquipoProyecto.proyecto_id == proyecto_id,
-                EquipoProyecto.usuario_id == current_user.id
-            )
-            .first()
-        )
-        if not es_miembro:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="No tiene permiso para ver este proyecto"
-            )
-
-    # Calcular resumen
-    # TODO: Agregar cálculos de avance, presupuesto, etc.
-    resumen = {
-        "proyecto": proyecto,
-        "total_hitos": len(proyecto.hitos),
-        "total_actividades": len(proyecto.actividades),
-        "total_gastos": len(proyecto.gastos),
-        "total_compras": len(proyecto.solicitudes_compra),
-        "total_documentos": len(proyecto.documentos),
-    }
-
-    return resumen
-
-
-@router.get("/search/")
-def search_proyectos(
-    q: str,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
-):
-    """Buscar proyectos por código o título"""
-    query = db.query(Proyecto).filter(
-        or_(
-            Proyecto.codigo.ilike(f"%{q}%"),
-            Proyecto.titulo.ilike(f"%{q}%")
-        )
-    )
-
-    # Filtrar por permisos
-    if current_user.role != "monitor":
-        query = query.join(EquipoProyecto).filter(
-            EquipoProyecto.usuario_id == current_user.id
-        )
-
-    proyectos = query.limit(10).all()
-    return proyectos

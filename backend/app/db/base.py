@@ -10,7 +10,7 @@ from app.models.hito import Hito, IndicadorHito
 from app.models.actividad import Actividad, ActividadMes
 from app.models.gasto import Gasto, ProgramacionFinanciera
 from app.models.inventario import InventarioMaterial, InventarioInsumo
-from app.models.informe import InformeHito, AvanceTrimestr alTecnico
+from app.models.informe import InformeHito, AvanceTrimestralTecnico
 from app.models.compra import (
     SolicitudCompra,
     SeguimientoCompra,

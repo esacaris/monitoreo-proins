@@ -40,7 +40,7 @@ class InformeHito(Base):
     hito = relationship("Hito", back_populates="informes")
 
 
-class AvanceTrimestr alTecnico(Base):
+class AvanceTrimestralTecnico(Base):
     """Modelo de Avance Trimestral Técnico"""
     __tablename__ = "avances_trimestrales"
 

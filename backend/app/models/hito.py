@@ -38,7 +38,7 @@ class Hito(Base):
     proyecto = relationship("Proyecto", back_populates="hitos")
     indicadores = relationship("IndicadorHito", back_populates="hito", cascade="all, delete-orphan")
     informes = relationship("InformeHito", back_populates="hito", cascade="all, delete-orphan")
-    avances_trimestrales = relationship("AvanceTrimestr alTecnico", back_populates="hito", cascade="all, delete-orphan")
+    avances_trimestrales = relationship("AvanceTrimestralTecnico", back_populates="hito", cascade="all, delete-orphan")
     riesgos = relationship("RiesgoHito", back_populates="hito", cascade="all, delete-orphan")
 
 

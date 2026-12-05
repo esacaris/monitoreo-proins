@@ -1,7 +1,7 @@
 """
 Modelos de Compras y Servicios con Seguimiento por Oficinas
 """
-from sqlalchemy import Column, Integer, String, Text, Date, DateTime, ForeignKey, Float, Enum
+from sqlalchemy import Column, Integer, String, Text, Date, DateTime, ForeignKey, Float, Enum, Boolean
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 import enum
@@ -76,7 +76,10 @@ class SolicitudCompra(Base):
 
     # Relaciones
     proyecto = relationship("Proyecto", back_populates="solicitudes_compra")
-    seguimientos = relationship("SeguimientoCompra", back_populates="solicitud", cascade="all, delete-orphan")
+    seguimientos = relationship(
+        "SeguimientoCompra", back_populates="solicitud", cascade="all, delete-orphan",
+        order_by="SeguimientoCompra.orden",
+    )
 
 
 class OficinaFlujo(str, enum.Enum):

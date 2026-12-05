@@ -19,10 +19,7 @@ import {
   Menu as MenuIcon,
   Dashboard as DashboardIcon,
   Folder as FolderIcon,
-  Assessment as AssessmentIcon,
-  ShoppingCart as ShoppingCartIcon,
-  Inventory as InventoryIcon,
-  Description as DescriptionIcon,
+  People as PeopleIcon,
   Logout as LogoutIcon,
 } from '@mui/icons-material'
 import { useAuth } from '../context/AuthContext'
@@ -30,12 +27,9 @@ import { useAuth } from '../context/AuthContext'
 const drawerWidth = 240
 
 const menuItems = [
-  { text: 'Dashboard', icon: <DashboardIcon />, path: '/' },
-  { text: 'Proyectos', icon: <FolderIcon />, path: '/proyectos' },
-  { text: 'Informes', icon: <AssessmentIcon />, path: '/informes' },
-  { text: 'Compras/Servicios', icon: <ShoppingCartIcon />, path: '/compras' },
-  { text: 'Inventarios', icon: <InventoryIcon />, path: '/inventarios' },
-  { text: 'Documentos', icon: <DescriptionIcon />, path: '/documentos' },
+  { text: 'Dashboard', icon: <DashboardIcon />, path: '/', soloMonitor: false },
+  { text: 'Proyectos', icon: <FolderIcon />, path: '/proyectos', soloMonitor: false },
+  { text: 'Usuarios', icon: <PeopleIcon />, path: '/usuarios', soloMonitor: true },
 ]
 
 export default function Layout() {
@@ -60,9 +54,9 @@ export default function Layout() {
         </Typography>
       </Toolbar>
       <List>
-        {menuItems.map((item) => (
+        {menuItems.filter((item) => !item.soloMonitor || user?.role === 'monitor').map((item) => (
           <ListItem key={item.text} disablePadding>
-            <ListItemButton component={Link} to={item.path}>
+            <ListItemButton component={Link} to={item.path} onClick={() => setMobileOpen(false)}>
               <ListItemIcon>{item.icon}</ListItemIcon>
               <ListItemText primary={item.text} />
             </ListItemButton>
@@ -93,10 +87,11 @@ export default function Layout() {
             <MenuIcon />
           </IconButton>
           <Typography variant="h6" noWrap component="div" sx={{ flexGrow: 1 }}>
-            Sistema de Gestión de Proyectos de Investigación
+            <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>Sistema de Gestión de Proyectos de Investigación</Box>
+            <Box component="span" sx={{ display: { xs: 'inline', md: 'none' } }}>Proyectos UNJBG</Box>
           </Typography>
-          <Typography variant="body2" sx={{ mr: 2 }}>
-            {user?.full_name || user?.username} ({user?.role})
+          <Typography variant="body2" sx={{ mr: 2, display: { xs: 'none', sm: 'block' } }}>
+            {user?.full_name || user?.username} ({user?.role === 'monitor' ? 'Monitor' : 'Investigador'})
           </Typography>
           <Button color="inherit" onClick={handleLogout} startIcon={<LogoutIcon />}>
             Salir
@@ -142,7 +137,8 @@ export default function Layout() {
         component="main"
         sx={{
           flexGrow: 1,
-          p: 3,
+          minWidth: 0,
+          p: { xs: 2, sm: 3 },
           width: { sm: `calc(100% - ${drawerWidth}px)` },
         }}
       >

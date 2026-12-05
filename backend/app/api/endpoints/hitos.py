@@ -8,22 +8,11 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_active_user
 from app.db.session import get_db
 from app.models.user import User
-from app.models.proyecto import Proyecto, EquipoProyecto
 from app.models.hito import Hito, IndicadorHito
 from app.schemas.hito import HitoCreate, HitoUpdate, Hito as HitoSchema
+from app.api.deps import check_project_access as check_proyecto_access
 
 router = APIRouter()
-
-
-def check_proyecto_access(proyecto_id: int, user: User, db: Session):
-    """Verificar acceso al proyecto"""
-    if user.role != "monitor":
-        es_miembro = db.query(EquipoProyecto).filter(
-            EquipoProyecto.proyecto_id == proyecto_id,
-            EquipoProyecto.usuario_id == user.id
-        ).first()
-        if not es_miembro:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sin permiso")
 
 
 @router.get("/proyecto/{proyecto_id}", response_model=List[HitoSchema])
@@ -79,7 +68,7 @@ def create_hito(
 
     # Agregar indicadores
     for ind_data in hito_in.indicadores:
-        indicador = IndicadorHito(hito_id=hito.id, **ind_data.dict())
+        indicador = IndicadorHito(hito_id=hito.id, **ind_data.model_dump())
         db.add(indicador)
 
     db.commit()
@@ -101,7 +90,7 @@ def update_hito(
 
     check_proyecto_access(hito.proyecto_id, current_user, db)
 
-    update_data = hito_in.dict(exclude_unset=True)
+    update_data = hito_in.model_dump(exclude_unset=True)
     for field, value in update_data.items():
         setattr(hito, field, value)
 

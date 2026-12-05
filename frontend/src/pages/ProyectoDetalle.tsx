@@ -1,200 +1,86 @@
-import { useParams } from 'react-router-dom'
-import {
-  Box,
-  Button,
-  Card,
-  CardContent,
-  Grid,
-  Typography,
-  Tab,
-  Tabs,
-  Paper,
-} from '@mui/material'
 import { useState } from 'react'
-import {
-  Upload as UploadIcon,
-  Download as DownloadIcon,
-} from '@mui/icons-material'
+import { useParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Box, Card, CardContent, Chip, CircularProgress, Grid, Paper, Tab, Tabs, Typography } from '@mui/material'
+import { proyectosApi } from '../services/proyectoService'
+import { errorMessage } from '../services/api'
+import { ESTADO_PROYECTO, ejecucion, soles } from '../utils/format'
+import General from './proyecto/General'
+import HitosActividades from './proyecto/HitosActividades'
+import Presupuesto from './proyecto/Presupuesto'
+import Compras from './proyecto/Compras'
+import Inventarios from './proyecto/Inventarios'
+import Documentos from './proyecto/Documentos'
+import Importar from './proyecto/Importar'
 
-interface TabPanelProps {
-  children?: React.ReactNode
-  index: number
-  value: number
-}
-
-function TabPanel(props: TabPanelProps) {
-  const { children, value, index, ...other } = props
-
-  return (
-    <div
-      role="tabpanel"
-      hidden={value !== index}
-      id={`tabpanel-${index}`}
-      {...other}
-    >
-      {value === index && <Box sx={{ p: 3 }}>{children}</Box>}
-    </div>
-  )
-}
+const PESTANAS = ['Información general', 'Hitos y actividades', 'Presupuesto', 'Compras y servicios', 'Inventarios', 'Documentos', 'Importar Excel']
 
 export default function ProyectoDetalle() {
-  const { id } = useParams()
-  const [tabValue, setTabValue] = useState(0)
+  const id = Number(useParams().id)
+  const [tab, setTab] = useState(0)
 
-  const handleTabChange = (event: React.SyntheticEvent, newValue: number) => {
-    setTabValue(newValue)
+  const proyecto = useQuery({ queryKey: ['proyecto', id], queryFn: () => proyectosApi.obtener(id) })
+  const resumen = useQuery({ queryKey: ['resumen', id], queryFn: () => proyectosApi.resumen(id) })
+
+  if (proyecto.isLoading) return <CircularProgress />
+  if (proyecto.error || !proyecto.data) {
+    return <Alert severity="error">{errorMessage(proyecto.error, 'No se pudo cargar el proyecto')}</Alert>
   }
+
+  const p = proyecto.data
+  const r = resumen.data
+  const indicadores = [
+    { titulo: 'Avance físico', valor: r ? `${r.avance_fisico}%` : '—' },
+    { titulo: 'Ejecución presupuestal', valor: r ? ejecucion(r.porcentaje_ejecucion, r.presupuesto_programado) : '—', detalle: !r ? '' : r.presupuesto_programado > 0 ? `${soles(r.monto_ejecutado)} de ${soles(r.presupuesto_programado)}` : `${soles(r.monto_ejecutado)} gastado; falta importar el Plan Operativo` },
+    { titulo: 'Hitos', valor: r ? String(r.total_hitos) : '—' },
+    { titulo: 'Compras en trámite', valor: r ? `${r.compras_en_tramite} de ${r.total_compras}` : '—' },
+  ]
 
   return (
     <Box>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-        <div>
-          <Typography variant="h4" gutterBottom>
-            Desarrollo de Materiales Perovskitas
-          </Typography>
-          <Typography color="text.secondary">
-            Código: PROINS-2024-001
-          </Typography>
-        </div>
-        <Box>
-          <Button
-            variant="outlined"
-            startIcon={<UploadIcon />}
-            sx={{ mr: 1 }}
-          >
-            Importar Excel
-          </Button>
-          <Button
-            variant="contained"
-            startIcon={<DownloadIcon />}
-          >
-            Generar Informe
-          </Button>
+      <Box mb={3}>
+        <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
+          <Typography color="text.secondary">{p.codigo}</Typography>
+          <Chip size="small" label={ESTADO_PROYECTO[p.estado]?.label ?? p.estado} color={ESTADO_PROYECTO[p.estado]?.color} />
         </Box>
+        <Typography variant="h5">{p.titulo}</Typography>
       </Box>
 
-      <Grid container spacing={3} sx={{ mb: 3 }}>
-        <Grid item xs={12} md={3}>
-          <Card>
-            <CardContent>
-              <Typography color="text.secondary" gutterBottom>
-                Avance Físico
-              </Typography>
-              <Typography variant="h4">45%</Typography>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} md={3}>
-          <Card>
-            <CardContent>
-              <Typography color="text.secondary" gutterBottom>
-                Avance Financiero
-              </Typography>
-              <Typography variant="h4">52%</Typography>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} md={3}>
-          <Card>
-            <CardContent>
-              <Typography color="text.secondary" gutterBottom>
-                Hito Actual
-              </Typography>
-              <Typography variant="h4">2 de 4</Typography>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={12} md={3}>
-          <Card>
-            <CardContent>
-              <Typography color="text.secondary" gutterBottom>
-                Duración
-              </Typography>
-              <Typography variant="h4">24 meses</Typography>
-            </CardContent>
-          </Card>
-        </Grid>
+      <Grid container spacing={2} sx={{ mb: 3 }}>
+        {indicadores.map((i) => (
+          <Grid item xs={6} md={3} key={i.titulo}>
+            <Card sx={{ height: '100%' }}>
+              <CardContent>
+                <Typography color="text.secondary" variant="body2" gutterBottom>
+                  {i.titulo}
+                </Typography>
+                <Typography variant="h5">{i.valor}</Typography>
+                {i.detalle && (
+                  <Typography variant="caption" color="text.secondary">
+                    {i.detalle}
+                  </Typography>
+                )}
+              </CardContent>
+            </Card>
+          </Grid>
+        ))}
       </Grid>
 
       <Paper>
-        <Tabs value={tabValue} onChange={handleTabChange}>
-          <Tab label="Información General" />
-          <Tab label="Hitos" />
-          <Tab label="Actividades" />
-          <Tab label="Presupuesto" />
-          <Tab label="Compras" />
-          <Tab label="Inventarios" />
-          <Tab label="Informes" />
+        <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto">
+          {PESTANAS.map((t) => (
+            <Tab key={t} label={t} />
+          ))}
         </Tabs>
-
-        <TabPanel value={tabValue} index={0}>
-          <Typography variant="h6" gutterBottom>
-            Información General del Proyecto
-          </Typography>
-          <Typography paragraph>
-            Investigador Principal: Dr. Juan Pérez
-          </Typography>
-          <Typography paragraph>
-            Facultad: Ingeniería
-          </Typography>
-          <Typography paragraph>
-            Línea de Investigación: Materiales Avanzados
-          </Typography>
-        </TabPanel>
-
-        <TabPanel value={tabValue} index={1}>
-          <Typography variant="h6" gutterBottom>
-            Hitos del Proyecto
-          </Typography>
-          <Typography>
-            Lista de hitos e indicadores...
-          </Typography>
-        </TabPanel>
-
-        <TabPanel value={tabValue} index={2}>
-          <Typography variant="h6" gutterBottom>
-            Cronograma de Actividades
-          </Typography>
-          <Typography>
-            Programación mensual de actividades...
-          </Typography>
-        </TabPanel>
-
-        <TabPanel value={tabValue} index={3}>
-          <Typography variant="h6" gutterBottom>
-            Seguimiento Presupuestario
-          </Typography>
-          <Typography>
-            Programación vs Ejecución financiera...
-          </Typography>
-        </TabPanel>
-
-        <TabPanel value={tabValue} index={4}>
-          <Typography variant="h6" gutterBottom>
-            Seguimiento de Compras y Servicios
-          </Typography>
-          <Typography>
-            Estado de solicitudes de compra...
-          </Typography>
-        </TabPanel>
-
-        <TabPanel value={tabValue} index={5}>
-          <Typography variant="h6" gutterBottom>
-            Inventarios
-          </Typography>
-          <Typography>
-            Materiales e insumos de laboratorio...
-          </Typography>
-        </TabPanel>
-
-        <TabPanel value={tabValue} index={6}>
-          <Typography variant="h6" gutterBottom>
-            Informes
-          </Typography>
-          <Typography>
-            Informes trimestrales y por hito...
-          </Typography>
-        </TabPanel>
+        <Box sx={{ p: { xs: 2, sm: 3 } }}>
+          {tab === 0 && <General proyecto={p} />}
+          {tab === 1 && <HitosActividades proyectoId={id} />}
+          {tab === 2 && <Presupuesto proyectoId={id} />}
+          {tab === 3 && <Compras proyectoId={id} />}
+          {tab === 4 && <Inventarios proyectoId={id} />}
+          {tab === 5 && <Documentos proyectoId={id} />}
+          {tab === 6 && <Importar proyectoId={id} />}
+        </Box>
       </Paper>
     </Box>
   )

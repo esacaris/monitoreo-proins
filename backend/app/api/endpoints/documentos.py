@@ -1,60 +1,57 @@
 """Endpoints de Documentos"""
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
-from sqlalchemy.orm import Session
 import os
-import shutil
-from datetime import datetime
-from app.core.security import get_current_active_user
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from app.api.deps import check_project_access, save_upload
 from app.core.config import settings
+from app.core.security import get_current_active_user
 from app.db.session import get_db
+from app.models.documento import Documento, TipoDocumento
 from app.models.user import User
-from app.models.proyecto import EquipoProyecto
-from app.models.documento import Documento
-from app.schemas.documento import DocumentoUpload, Documento as DocSchema
+from app.schemas.documento import Documento as DocSchema
 
 router = APIRouter()
 
-def check_access(proyecto_id: int, user: User, db: Session):
-    if user.role != "monitor" and not db.query(EquipoProyecto).filter(
-        EquipoProyecto.proyecto_id == proyecto_id, EquipoProyecto.usuario_id == user.id
-    ).first():
-        raise HTTPException(403)
+
+def _get_documento(documento_id: int, user: User, db: Session) -> Documento:
+    doc = db.query(Documento).filter(Documento.id == documento_id).first()
+    if not doc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Documento no encontrado")
+    check_project_access(doc.proyecto_id, user, db)
+    return doc
+
+
+def _ruta_en_uploads(path: str) -> Optional[str]:
+    base = os.path.realpath(settings.UPLOAD_DIR)
+    real = os.path.realpath(path)
+    return real if real.startswith(base + os.sep) else None
+
 
 @router.get("/proyecto/{proyecto_id}", response_model=List[DocSchema])
 def list_documentos(proyecto_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
-    check_access(proyecto_id, current_user, db)
-    return db.query(Documento).filter(Documento.proyecto_id == proyecto_id).all()
+    check_project_access(proyecto_id, current_user, db)
+    return db.query(Documento).filter(Documento.proyecto_id == proyecto_id).order_by(Documento.id.desc()).all()
 
-@router.post("/upload", response_model=DocSchema, status_code=201)
-async def upload_documento(
-    proyecto_id: int,
-    tipo: str,
-    titulo: str,
+
+@router.post("/upload", response_model=DocSchema, status_code=status.HTTP_201_CREATED)
+def upload_documento(
+    proyecto_id: int = Form(...),
+    tipo: TipoDocumento = Form(...),
+    titulo: str = Form(..., min_length=1),
     file: UploadFile = File(...),
-    descripcion: str = None,
-    numero_documento: str = None,
-    autor: str = None,
+    descripcion: Optional[str] = Form(None),
+    numero_documento: Optional[str] = Form(None),
+    autor: Optional[str] = Form(None),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Upload de documento"""
-    check_access(proyecto_id, current_user, db)
+    check_project_access(proyecto_id, current_user, db)
+    path, size = save_upload(file, os.path.join(settings.UPLOAD_DIR, str(proyecto_id)))
 
-    # Crear directorio si no existe
-    upload_dir = f"{settings.UPLOAD_DIR}/{proyecto_id}"
-    os.makedirs(upload_dir, exist_ok=True)
-
-    # Generar nombre único
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"{timestamp}_{file.filename}"
-    file_path = f"{upload_dir}/{filename}"
-
-    # Guardar archivo
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    # Crear registro en BD
     doc = Documento(
         proyecto_id=proyecto_id,
         tipo=tipo,
@@ -62,28 +59,31 @@ async def upload_documento(
         descripcion=descripcion,
         numero_documento=numero_documento,
         autor=autor,
-        archivo_url=file_path,
-        archivo_nombre=file.filename,
-        archivo_tamano=os.path.getsize(file_path),
-        archivo_tipo=file.content_type
+        archivo_url=path,
+        archivo_nombre=os.path.basename(file.filename or "archivo"),
+        archivo_tamano=size,
+        archivo_tipo=file.content_type,
     )
-
     db.add(doc)
     db.commit()
     db.refresh(doc)
-
     return doc
 
-@router.delete("/{documento_id}", status_code=204)
+
+@router.get("/{documento_id}/descargar")
+def descargar_documento(documento_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
+    doc = _get_documento(documento_id, current_user, db)
+    path = _ruta_en_uploads(doc.archivo_url)
+    if not path or not os.path.exists(path):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="El archivo no está disponible")
+    return FileResponse(path, media_type=doc.archivo_tipo or "application/octet-stream", filename=doc.archivo_nombre)
+
+
+@router.delete("/{documento_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_documento(documento_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_active_user)):
-    doc = db.query(Documento).filter(Documento.id == documento_id).first()
-    if not doc:
-        raise HTTPException(404)
-    check_access(doc.proyecto_id, current_user, db)
-
-    # Eliminar archivo físico
-    if os.path.exists(doc.archivo_url):
-        os.remove(doc.archivo_url)
-
+    doc = _get_documento(documento_id, current_user, db)
+    path = _ruta_en_uploads(doc.archivo_url)
+    if path and os.path.exists(path):
+        os.remove(path)
     db.delete(doc)
     db.commit()

@@ -1,288 +1,200 @@
 """
 Endpoints de Importación de Excel
 """
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
-from sqlalchemy.orm import Session
-import os
-import shutil
-from datetime import datetime
+import tempfile
 
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import check_project_access, save_upload
 from app.core.security import get_current_active_user
-from app.core.config import settings
 from app.db.session import get_db
-from app.models.user import User
-from app.models.proyecto import Proyecto, EquipoProyecto
-from app.models.hito import Hito, IndicadorHito
 from app.models.actividad import Actividad, ActividadMes
 from app.models.gasto import Gasto, ProgramacionFinanciera
+from app.models.hito import Hito, IndicadorHito
+from app.models.informe import AvanceTrimestralTecnico
+from app.models.user import User
 from app.services.excel_importer import ExcelImporter
 
 router = APIRouter()
 
+EXCEL_EXTENSIONS = {".xlsx", ".xlsm"}
 
-def check_proyecto_access(proyecto_id: int, user: User, db: Session):
-    """Verificar acceso al proyecto"""
-    if user.role != "monitor":
-        es_miembro = db.query(EquipoProyecto).filter(
-            EquipoProyecto.proyecto_id == proyecto_id,
-            EquipoProyecto.usuario_id == user.id
-        ).first()
-        if not es_miembro:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Sin permiso para este proyecto"
-            )
+
+def _parse(file: UploadFile, parser):
+    """Guarda el Excel en un directorio temporal y lo procesa con `parser`."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path, _ = save_upload(file, tmp, EXCEL_EXTENSIONS)
+        try:
+            return parser(path)
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"No se pudo leer el Excel: {e}")
+
+
+def _sin_datos(data: dict, *keys: str):
+    if not any(data[k] for k in keys):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"message": "No se encontraron datos para importar", "errores": data.get("errores", [])},
+        )
+
+
+def _ya_existe(mensaje: str):
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"{mensaje}. Vuelva a importar con 'reemplazar' activado para sustituirlos.",
+    )
 
 
 @router.post("/plan-operativo/{proyecto_id}")
-async def import_plan_operativo(
+def import_plan_operativo(
     proyecto_id: int,
     file: UploadFile = File(...),
+    reemplazar: bool = Query(False, description="Borrar actividades y programación financiera existentes"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Importar Plan Operativo desde Excel"""
-    check_proyecto_access(proyecto_id, current_user, db)
+    """Importar Plan Operativo (anexo 5.1, 5.2, 5.3 y 5.4)"""
+    proyecto = check_project_access(proyecto_id, current_user, db)
+    data = _parse(file, ExcelImporter.import_plan_operativo)
+    _sin_datos(data, "actividades", "programacion_financiera", "datos_generales")
 
-    proyecto = db.query(Proyecto).filter(Proyecto.id == proyecto_id).first()
-    if not proyecto:
-        raise HTTPException(status_code=404, detail="Proyecto no encontrado")
+    existentes = proyecto.actividades or proyecto.programacion_financiera
+    if existentes and not reemplazar:
+        _ya_existe("El proyecto ya tiene actividades o programación financiera")
+    if reemplazar:
+        db.query(ActividadMes).filter(
+            ActividadMes.actividad_id.in_(db.query(Actividad.id).filter(Actividad.proyecto_id == proyecto_id))
+        ).delete(synchronize_session=False)
+        db.query(Actividad).filter(Actividad.proyecto_id == proyecto_id).delete(synchronize_session=False)
+        db.query(ProgramacionFinanciera).filter(ProgramacionFinanciera.proyecto_id == proyecto_id).delete(synchronize_session=False)
 
-    # Guardar archivo temporalmente
-    temp_file = f"/tmp/{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file.filename}"
-    with open(temp_file, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    for key, value in data["datos_generales"].items():
+        if value:
+            setattr(proyecto, key, value)
 
-    try:
-        # Importar datos
-        importer = ExcelImporter()
-        data = importer.import_plan_operativo(temp_file)
+    for act_data in data["actividades"]:
+        meses = act_data.pop("meses", [])
+        actividad = Actividad(proyecto_id=proyecto_id, **act_data)
+        db.add(actividad)
+        db.flush()
+        for mes in meses:
+            db.add(ActividadMes(actividad_id=actividad.id, **mes))
 
-        # Actualizar datos generales del proyecto
-        if data["datos_generales"]:
-            for key, value in data["datos_generales"].items():
-                if value and hasattr(proyecto, key):
-                    setattr(proyecto, key, value)
-
-        # Crear actividades
-        actividades_creadas = 0
-        for act_data in data["actividades"]:
-            actividad = Actividad(
+    prog_creadas = 0
+    for prog in data["programacion_financiera"]:
+        for mes in prog["presupuesto_mensual"]:
+            db.add(ProgramacionFinanciera(
                 proyecto_id=proyecto_id,
-                componente=act_data.get("componente"),
-                descripcion=act_data["descripcion"],
-                unidad_medida=act_data.get("unidad_medida"),
-                cantidad_meta=act_data.get("cantidad_meta"),
-                medio_verificacion=act_data.get("medio_verificacion")
-            )
-            db.add(actividad)
-            db.flush()
+                clasificador=prog["clasificador"],
+                codigo=prog["codigo"],
+                denominacion_gasto=prog["denominacion_gasto"],
+                mes=mes["mes"],
+                monto_programado=mes["monto"],
+            ))
+            prog_creadas += 1
 
-            # Crear meses
-            for mes_data in act_data.get("meses", []):
-                mes = ActividadMes(
-                    actividad_id=actividad.id,
-                    mes=mes_data["mes"],
-                    programado=mes_data.get("programado", False)
-                )
-                db.add(mes)
-
-            actividades_creadas += 1
-
-        # Crear programación financiera
-        prog_creadas = 0
-        for prog_data in data["programacion_financiera"]:
-            for mes_data in prog_data.get("presupuesto_mensual", []):
-                prog = ProgramacionFinanciera(
-                    proyecto_id=proyecto_id,
-                    clasificador=prog_data.get("clasificador"),
-                    codigo=prog_data.get("codigo"),
-                    denominacion_gasto=prog_data["denominacion_gasto"],
-                    mes=mes_data["mes"],
-                    monto_programado=mes_data["monto"]
-                )
-                db.add(prog)
-                prog_creadas += 1
-
-        db.commit()
-
-        return {
-            "success": True,
-            "message": "Plan operativo importado exitosamente",
-            "actividades_creadas": actividades_creadas,
-            "programacion_financiera_creada": prog_creadas,
-            "errores": data.get("errores", [])
-        }
-
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error al importar: {str(e)}")
-    finally:
-        # Eliminar archivo temporal
-        if os.path.exists(temp_file):
-            os.remove(temp_file)
+    db.commit()
+    return {
+        "success": True,
+        "message": "Plan operativo importado",
+        "actividades_creadas": len(data["actividades"]),
+        "programacion_financiera_creada": prog_creadas,
+        "errores": data["errores"],
+    }
 
 
 @router.post("/matriz-hitos/{proyecto_id}")
-async def import_matriz_hitos(
+def import_matriz_hitos(
     proyecto_id: int,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Importar Matriz de Hitos desde Excel"""
-    check_proyecto_access(proyecto_id, current_user, db)
+    """Importar Matriz de Hitos (hoja 3.1).
 
-    temp_file = f"/tmp/{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file.filename}"
-    with open(temp_file, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    Si un hito con el mismo número ya existe, se actualizan sus datos y se reemplazan sus
+    indicadores; sus informes y riesgos se conservan.
+    """
+    check_project_access(proyecto_id, current_user, db)
+    data = _parse(file, ExcelImporter.import_matriz_hitos)
+    _sin_datos(data, "hitos")
 
-    try:
-        importer = ExcelImporter()
-        data = importer.import_matriz_hitos(temp_file)
-
-        hitos_creados = 0
-        indicadores_creados = 0
-
-        for hito_data in data["hitos"]:
-            hito = Hito(
-                proyecto_id=proyecto_id,
-                numero_hito=hito_data["numero_hito"],
-                duracion_meses=hito_data.get("duracion_meses"),
-                fecha_inicio=hito_data.get("fecha_inicio"),
-                fecha_fin=hito_data.get("fecha_fin")
-            )
+    creados = actualizados = indicadores = 0
+    for hito_data in data["hitos"]:
+        hito = db.query(Hito).filter(Hito.proyecto_id == proyecto_id, Hito.numero_hito == hito_data["numero_hito"]).first()
+        if hito:
+            actualizados += 1
+            db.query(IndicadorHito).filter(IndicadorHito.hito_id == hito.id).delete(synchronize_session=False)
+        else:
+            hito = Hito(proyecto_id=proyecto_id, numero_hito=hito_data["numero_hito"])
             db.add(hito)
-            db.flush()
-            hitos_creados += 1
+            creados += 1
+        hito.duracion_meses = hito_data["duracion_meses"]
+        hito.fecha_inicio = hito_data["fecha_inicio"]
+        hito.fecha_fin = hito_data["fecha_fin"]
+        db.flush()
+        for ind in hito_data["indicadores"]:
+            db.add(IndicadorHito(hito_id=hito.id, **ind))
+            indicadores += 1
+        if hito_data["indicadores"]:
+            avances = [ind["porcentaje_avance_fisico"] for ind in hito_data["indicadores"]]
+            hito.porcentaje_avance_fisico = round(sum(avances) / len(avances), 1)
 
-            for ind_data in hito_data.get("indicadores", []):
-                indicador = IndicadorHito(
-                    hito_id=hito.id,
-                    n_indicador=ind_data.get("n_indicador"),
-                    descripcion_indicador=ind_data["descripcion_indicador"],
-                    cantidad_a_presentar=ind_data.get("cantidad_a_presentar"),
-                    medio_verificacion=ind_data.get("medio_verificacion"),
-                    porcentaje_avance_fisico=ind_data.get("porcentaje_avance_fisico", 0),
-                    presupuesto_total=ind_data.get("presupuesto_total", 0)
-                )
-                db.add(indicador)
-                indicadores_creados += 1
-
-        db.commit()
-
-        return {
-            "success": True,
-            "message": "Matriz de hitos importada exitosamente",
-            "hitos_creados": hitos_creados,
-            "indicadores_creados": indicadores_creados,
-            "errores": data.get("errores", [])
-        }
-
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error al importar: {str(e)}")
-    finally:
-        if os.path.exists(temp_file):
-            os.remove(temp_file)
+    db.commit()
+    return {
+        "success": True,
+        "message": "Matriz de hitos importada",
+        "hitos_creados": creados,
+        "hitos_actualizados": actualizados,
+        "indicadores_creados": indicadores,
+        "errores": data["errores"],
+    }
 
 
 @router.post("/informe-trimestral/{proyecto_id}")
-async def import_informe_trimestral(
+def import_informe_trimestral(
     proyecto_id: int,
-    trimestre: int,
+    trimestre: int = Query(..., ge=1, le=40),
     file: UploadFile = File(...),
+    reemplazar: bool = Query(False, description="Borrar avances y gastos ya registrados para este trimestre"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
 ):
-    """Importar Informe Trimestral desde Excel"""
-    check_proyecto_access(proyecto_id, current_user, db)
+    """Importar Informe Trimestral (hojas TRIM y FINANCIERO TRI)"""
+    check_project_access(proyecto_id, current_user, db)
+    data = _parse(file, ExcelImporter.import_informe_trimestral)
+    _sin_datos(data, "avances_tecnicos", "gastos_trimestrales")
 
-    temp_file = f"/tmp/{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file.filename}"
-    with open(temp_file, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    avances_q = db.query(AvanceTrimestralTecnico).filter(
+        AvanceTrimestralTecnico.proyecto_id == proyecto_id, AvanceTrimestralTecnico.trimestre == trimestre)
+    gastos_q = db.query(Gasto).filter(
+        Gasto.proyecto_id == proyecto_id, Gasto.trimestre == trimestre, Gasto.tipo_periodo == "trimestral")
+    if (avances_q.first() or gastos_q.first()) and not reemplazar:
+        _ya_existe(f"El trimestre {trimestre} ya tiene datos importados")
+    if reemplazar:
+        avances_q.delete(synchronize_session=False)
+        gastos_q.delete(synchronize_session=False)
 
-    try:
-        from app.models.informe import AvanceTrimestr alTecnico
+    for avance in data["avances_tecnicos"]:
+        db.add(AvanceTrimestralTecnico(proyecto_id=proyecto_id, trimestre=trimestre, **avance))
+    for gasto in data["gastos_trimestrales"]:
+        db.add(Gasto(proyecto_id=proyecto_id, trimestre=trimestre, tipo_periodo="trimestral", **gasto))
 
-        importer = ExcelImporter()
-        data = importer.import_informe_trimestral(temp_file)
-
-        avances_creados = 0
-        gastos_creados = 0
-
-        # Crear avances técnicos
-        for avance_data in data["avances_tecnicos"]:
-            avance = AvanceTrimestr alTecnico(
-                proyecto_id=proyecto_id,
-                trimestre=trimestre,
-                nivel=avance_data.get("nivel"),
-                indicador=avance_data.get("indicador"),
-                actividad=avance_data.get("actividad"),
-                unidad_medida=avance_data.get("unidad_medida"),
-                meta_proyecto=avance_data.get("meta_proyecto"),
-                meta_trimestre=avance_data.get("meta_trimestre"),
-                valor_alcanzado=avance_data.get("valor_alcanzado"),
-                porcentaje_avance=avance_data.get("porcentaje_avance", 0),
-                observaciones=avance_data.get("observaciones")
-            )
-            db.add(avance)
-            avances_creados += 1
-
-        # Crear gastos
-        for gasto_data in data["gastos_trimestrales"]:
-            gasto = Gasto(
-                proyecto_id=proyecto_id,
-                trimestre=trimestre,
-                tipo_periodo="trimestral",
-                partida_presupuestal=gasto_data.get("partida_presupuestal"),
-                descripcion_gasto=gasto_data["descripcion_gasto"],
-                num_os_oc=gasto_data.get("num_os_oc"),
-                fecha_os_oc=gasto_data.get("fecha_os_oc"),
-                registro_siaf=gasto_data.get("registro_siaf"),
-                fase=gasto_data.get("fase"),
-                importe_total=gasto_data.get("importe_total", 0)
-            )
-            db.add(gasto)
-            gastos_creados += 1
-
-        db.commit()
-
-        return {
-            "success": True,
-            "message": "Informe trimestral importado exitosamente",
-            "avances_creados": avances_creados,
-            "gastos_creados": gastos_creados,
-            "errores": data.get("errores", [])
-        }
-
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error al importar: {str(e)}")
-    finally:
-        if os.path.exists(temp_file):
-            os.remove(temp_file)
+    db.commit()
+    return {
+        "success": True,
+        "message": f"Informe del trimestre {trimestre} importado",
+        "avances_creados": len(data["avances_tecnicos"]),
+        "gastos_creados": len(data["gastos_trimestrales"]),
+        "errores": data["errores"],
+    }
 
 
 @router.post("/detectar-tipo")
-async def detectar_tipo_archivo(
-    file: UploadFile = File(...),
-    current_user: User = Depends(get_current_active_user)
-):
-    """Detectar automáticamente el tipo de archivo Excel"""
-    temp_file = f"/tmp/{datetime.now().strftime('%Y%m%d_%H%M%S')}_{file.filename}"
-    with open(temp_file, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    try:
-        importer = ExcelImporter()
-        tipo = importer.detect_file_type(temp_file)
-
-        return {
-            "tipo_detectado": tipo,
-            "nombre_archivo": file.filename
-        }
-
-    finally:
-        if os.path.exists(temp_file):
-            os.remove(temp_file)
+def detectar_tipo_archivo(file: UploadFile = File(...), current_user: User = Depends(get_current_active_user)):
+    """Detectar el tipo de formato UNJBG según las hojas del Excel"""
+    return {
+        "tipo_detectado": _parse(file, ExcelImporter.detect_file_type),
+        "nombre_archivo": file.filename,
+    }

@@ -5,10 +5,12 @@ from pydantic import BaseModel
 from typing import Optional, List
 from datetime import date, datetime
 
+from app.models.proyecto import EstadoProyecto, RolEquipo
+
 
 class EquipoProyectoBase(BaseModel):
     nombre: str
-    rol: str
+    rol: RolEquipo
     dedicacion_horas: Optional[int] = None
     dedicacion_porcentaje: Optional[int] = None
 
@@ -37,7 +39,7 @@ class ProyectoBase(BaseModel):
     justificacion: Optional[str] = None
     fecha_inicio: date
     fecha_fin: date
-    estado: str = "en_ejecucion"
+    estado: EstadoProyecto = EstadoProyecto.EN_EJECUCION
 
 
 class ProyectoCreate(ProyectoBase):
@@ -53,7 +55,7 @@ class ProyectoUpdate(BaseModel):
     justificacion: Optional[str] = None
     fecha_inicio: Optional[date] = None
     fecha_fin: Optional[date] = None
-    estado: Optional[str] = None
+    estado: Optional[EstadoProyecto] = None
 
 
 class Proyecto(ProyectoBase):
@@ -72,7 +74,8 @@ class ProyectoList(BaseModel):
     id: int
     codigo: str
     titulo: str
-    estado: str
+    estado: EstadoProyecto
+    facultad: Optional[str] = None
     fecha_inicio: date
     fecha_fin: date
 

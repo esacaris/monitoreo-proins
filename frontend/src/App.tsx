@@ -8,6 +8,7 @@ import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Proyectos from './pages/Proyectos'
 import ProyectoDetalle from './pages/ProyectoDetalle'
+import Usuarios from './pages/Usuarios'
 
 // Components
 import Layout from './components/Layout'
@@ -39,6 +40,11 @@ const ProtectedRoute = ({ children }: { children: JSX.Element }) => {
   return isAuthenticated ? children : <Navigate to="/login" replace />
 }
 
+const SoloMonitor = ({ children }: { children: JSX.Element }) => {
+  const { user } = useAuth()
+  return user?.role === 'monitor' ? children : <Navigate to="/" replace />
+}
+
 function AppRoutes() {
   const { isAuthenticated } = useAuth()
 
@@ -60,6 +66,7 @@ function AppRoutes() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/proyectos" element={<Proyectos />} />
         <Route path="/proyectos/:id" element={<ProyectoDetalle />} />
+        <Route path="/usuarios" element={<SoloMonitor><Usuarios /></SoloMonitor>} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
@@ -71,9 +78,7 @@ function App() {
   return (
     <ThemeProvider theme={theme}>
       <AuthProvider>
-        <Box sx={{ display: 'flex' }}>
-          <AppRoutes />
-        </Box>
+        <AppRoutes />
       </AuthProvider>
     </ThemeProvider>
   )

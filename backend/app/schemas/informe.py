@@ -43,7 +43,7 @@ class InformeHito(InformeHitoBase):
         from_attributes = True
 
 
-class AvanceTrimestr alTecnicoBase(BaseModel):
+class AvanceTrimestralTecnicoBase(BaseModel):
     trimestre: int
     fecha_inicio: Optional[date] = None
     fecha_fin: Optional[date] = None
@@ -59,12 +59,12 @@ class AvanceTrimestr alTecnicoBase(BaseModel):
     observaciones: Optional[str] = None
 
 
-class AvanceTrimestr alTecnicoCreate(AvanceTrimestr alTecnicoBase):
+class AvanceTrimestralTecnicoCreate(AvanceTrimestralTecnicoBase):
     proyecto_id: int
     hito_id: Optional[int] = None
 
 
-class AvanceTrimestr alTecnico(AvanceTrimestr alTecnicoBase):
+class AvanceTrimestralTecnico(AvanceTrimestralTecnicoBase):
     id: int
     proyecto_id: int
     hito_id: Optional[int] = None

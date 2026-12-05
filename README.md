@@ -1,220 +1,75 @@
 # Sistema de Gestión de Proyectos de Investigación - UNJBG
 
-Sistema web completo para la gestión de proyectos de investigación de la Universidad Nacional Jorge Basadre Grohmann (UNJBG).
+Aplicación web para registrar y monitorear los proyectos de investigación de la Universidad Nacional Jorge Basadre Grohmann (UNJBG).
 
-## 🎯 Características
+## Funcionalidades
 
-- **Gestión de Proyectos**: Administración completa de proyectos de investigación
-- **Importación Automática**: Carga de datos desde Excel y Word oficiales de UNJBG
-- **Copiar/Pegar desde Excel**: Importación rápida de datos directamente desde hojas de cálculo
-- **Seguimiento de Compras**: Flujo completo de seguimiento de bienes y servicios
-- **Gestión Documental**: Almacenamiento de oficios, cartas e informes técnicos
-- **Informes**: Generación automática de informes trimestrales y por hito
-- **Inventarios**: Control de materiales e insumos de laboratorio
-- **Seguimiento Presupuestario**: Control de ejecución financiera por partidas
-- **Roles Diferenciados**: Acceso Monitor (todos los proyectos) y Usuario (solo sus proyectos)
+- **Proyectos y equipos**: datos generales, estado y miembros con su rol (investigador principal, coinvestigador, tesistas, asistentes).
+- **Roles**: el **Monitor** ve y administra todos los proyectos y crea las cuentas de usuario; el **Investigador** ve solo los proyectos de cuyo equipo forma parte. Quien crea un proyecto queda como investigador principal.
+- **Importación de Excel** en los formatos de la UNJBG:
+  - Plan Operativo (hojas «anexo 5.1», «5.2», «5.3», «5.4»): datos generales, actividades con su cronograma mensual y programación financiera.
+  - Matriz de Hitos (hoja «3.1»): hitos e indicadores. Reimportar actualiza los hitos existentes.
+  - Informe Trimestral (hojas «TRIM» y «FINANCIERO TRI»): avance técnico y gastos del trimestre.
+- **Compras y servicios**: seguimiento del expediente por las 11 oficinas, en orden, con fechas de ingreso y salida, días en cada oficina, responsable, observaciones, rechazo y reapertura. Cada cambio queda registrado en un historial.
+- **Presupuesto**: programado vs. ejecutado, saldo y porcentaje de ejecución; registro de gastos con O/S–O/C, SIAF y fase.
+- **Inventarios**: materiales, bienes duraderos e insumos de laboratorio.
+- **Documentos**: oficios, cartas, informes, contratos, etc. Solo se descargan con sesión iniciada y permiso sobre el proyecto.
+- **Dashboard**: avance físico, ejecución presupuestal y compras en trámite por proyecto.
 
-## 🏗️ Arquitectura
+### Flujo de compras
 
-### Backend
-- **Framework**: FastAPI (Python 3.11+)
-- **ORM**: SQLAlchemy
-- **Base de Datos**: PostgreSQL 15
-- **Autenticación**: JWT
-- **Validación**: Pydantic
+1. Emisión de oficio
+2. IGI
+3. Vicerrectorado de Investigación
+4. DGA
+5. Abastecimiento
+6. Presupuesto
+7. Planificación
+8. Estudio de mercado
+9. Emisión de orden
+10. **Bienes**: Recepción en almacén · **Servicios**: Informe de culminación
+11. Conformidad
 
-### Frontend
-- **Framework**: React 18 + TypeScript
-- **UI**: Material-UI (MUI)
-- **Estado**: React Query + Context API
-- **Tablas**: AG-Grid / Handsontable
-- **Gráficos**: Recharts
-- **HTTP**: Axios
+Solo se puede actualizar la etapa en curso: aprobarla pasa el expediente a la siguiente oficina; rechazarla lo detiene hasta que se reabre.
 
-### DevOps
-- **Containerización**: Docker + Docker Compose
-- **Almacenamiento**: Volúmenes Docker
+## Tecnología
 
-## 📦 Estructura del Proyecto
+- **Backend**: FastAPI, SQLAlchemy, PostgreSQL 15, JWT, Pydantic, openpyxl/pandas.
+- **Frontend**: React 18, TypeScript, Vite, Material-UI, React Query, Axios.
+- **Despliegue**: Docker Compose.
 
-```
-monitoreo-proins/
-├── backend/                 # API FastAPI
-│   ├── app/
-│   │   ├── api/            # Endpoints
-│   │   ├── core/           # Configuración
-│   │   ├── db/             # Base de datos
-│   │   ├── models/         # Modelos SQLAlchemy
-│   │   ├── schemas/        # Schemas Pydantic
-│   │   ├── services/       # Lógica de negocio
-│   │   ├── utils/          # Utilidades
-│   │   └── main.py         # App principal
-│   ├── uploads/            # Archivos subidos
-│   ├── media/              # Documentos generados
-│   ├── requirements.txt
-│   └── Dockerfile
-├── frontend/               # App React
-│   ├── public/
-│   ├── src/
-│   │   ├── components/     # Componentes React
-│   │   ├── pages/          # Páginas
-│   │   ├── services/       # API calls
-│   │   ├── hooks/          # Custom hooks
-│   │   ├── utils/          # Utilidades
-│   │   ├── types/          # TypeScript types
-│   │   └── App.tsx
-│   ├── package.json
-│   └── Dockerfile
-├── docker-compose.yml
-└── README.md
-```
+## Inicio rápido
 
-## 🚀 Instalación y Ejecución
-
-### Requisitos Previos
-- Docker 20.10+
-- Docker Compose 2.0+
-
-### Ejecución con Docker (Recomendado)
-
-1. Clonar el repositorio:
 ```bash
 git clone https://github.com/esacaris/monitoreo-proins.git
 cd monitoreo-proins
+cp .env.example .env      # complete POSTGRES_PASSWORD, SECRET_KEY y ADMIN_PASSWORD
+docker compose up -d
 ```
 
-2. Levantar los servicios:
-```bash
-docker-compose up -d
-```
+- Aplicación: http://localhost:3000 (usuario `admin` y la contraseña definida en `ADMIN_PASSWORD`)
+- API y documentación: http://localhost:8000/api/v1/docs
 
-3. La aplicación estará disponible en:
-- Frontend: http://localhost:3000
-- Backend API: http://localhost:8000
-- Documentación API: http://localhost:8000/docs
+Detalles, ejecución sin Docker y producción en [INSTALL.md](INSTALL.md).
 
-### Ejecución Local (Desarrollo)
+## Pruebas
 
-#### Backend
 ```bash
 cd backend
-python -m venv venv
-source venv/bin/activate  # En Windows: venv\Scripts\activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+pip install -r requirements-dev.txt
+pytest
 ```
 
-#### Frontend
-```bash
-cd frontend
-npm install
-npm start
-```
+Las pruebas usan SQLite por defecto. Para correrlas contra PostgreSQL, defina `DATABASE_URL` antes de `pytest`.
 
-## 📊 Módulos del Sistema
+## Pendiente
 
-### 1. Gestión de Proyectos
-- Registro de datos generales del proyecto
-- Administración del equipo investigador
-- Cronograma de actividades (24 meses)
-- Plan operativo completo
+- **Validar la importación con los archivos reales de la UNJBG.** El importador busca la fila de encabezados y tolera mayúsculas, tildes y espacios, pero los nombres de columna se basan en la descripción de los formatos y no en archivos reales.
+- **Integración con Google Drive.** Hoy los documentos se guardan en el disco del servidor (`UPLOAD_DIR`).
+- **Informes en PDF/Excel.** `app/services/report_generator.py` tiene un borrador que aún no está conectado a ningún endpoint.
+- **Migraciones de base de datos** (Alembic). Las tablas se crean al arrancar; cambios en los modelos requieren migrar a mano.
+- Edición de hitos, actividades e informes por hito desde la interfaz (hoy se cargan por importación o por la API).
 
-### 2. Hitos e Indicadores
-- Programación de hitos (1-4)
-- Indicadores por hito
-- Medios de verificación
-- % de avance físico y financiero
+## Licencia
 
-### 3. Seguimiento de Compras/Servicios
-Flujo completo por oficinas:
-1. Emisión de oficio
-2. Instituto General de Investigación (IGI)
-3. Vicerrectorado de Investigación
-4. Dirección General de Administración (DGA)
-5. Unidad de Abastecimiento
-6. Presupuesto
-7. Planificación
-8. Estudio de Mercado
-9. Emisión de Orden
-10. **BIENES**: Recepción en Almacén → Conformidad
-11. **SERVICIOS**: Informe de Culminación → Conformidad
-
-### 4. Informes
-- **Trimestrales**: Avance técnico y financiero trimestral
-- **Por Hito**: Informe técnico y financiero por hito
-- Generación automática en formatos UNJBG
-
-### 5. Inventarios
-- Materiales de laboratorio
-- Insumos de laboratorio
-- Control de fechas de ingreso
-- Evaluación (Conforme/No Conforme)
-
-### 6. Seguimiento Presupuestario
-- Programación vs Ejecución
-- Por clasificador presupuestal
-- Por partida presupuestal
-- Fases SIAF (Compromiso, Devengado, etc.)
-
-## 👥 Roles de Usuario
-
-### Monitor de Proyecto
-- Acceso a **todos** los proyectos registrados
-- Visualización completa de información
-- Generación de reportes consolidados
-- Dashboard global
-
-### Usuario (Investigador)
-- Acceso **solo a sus proyectos**
-- Carga y edición de información
-- Generación de informes de sus proyectos
-- Dashboard personalizado
-
-## 📤 Importación de Datos
-
-### Archivos Excel Admitidos
-1. **Plan Operativo** (`PLAN OPERATIVO - ….xlsx`)
-   - Hoja 5.1: Datos generales
-   - Hoja 5.2: Programación técnica por actividades
-   - Hoja 5.3: Programación técnica por hitos
-   - Hoja 5.4: Programación financiera
-
-2. **Matriz de Hitos** (`MATRIZ DE HITOS ….xlsx`)
-   - Hoja 3.1: Programación de hitos e indicadores
-   - Hoja 1: Resumen de adquisiciones
-
-3. **Informes Trimestrales** (`TRIMESTRAL ….xlsx`)
-   - TRIM (1), TRIM (2): Avance técnico trimestral
-   - FINANCIERO TRI: Gastos monetarios
-
-### Funcionalidad Copiar/Pegar
-- Copiar directamente desde Excel
-- Pegar en grids editables
-- Validación automática de columnas
-- Vista previa antes de guardar
-
-## 🔐 Seguridad
-
-- Autenticación JWT
-- Encriptación de contraseñas (bcrypt)
-- Validación de roles
-- CORS configurado
-- SQL Injection protection (SQLAlchemy)
-- XSS protection
-
-## 📝 Licencia
-
-Este proyecto es de uso exclusivo de la Universidad Nacional Jorge Basadre Grohmann (UNJBG).
-
-## 👨‍💻 Desarrollo
-
-Para contribuir al proyecto:
-1. Fork del repositorio
-2. Crear rama feature (`git checkout -b feature/AmazingFeature`)
-3. Commit de cambios (`git commit -m 'Add some AmazingFeature'`)
-4. Push a la rama (`git push origin feature/AmazingFeature`)
-5. Abrir Pull Request
-
-## 📞 Soporte
-
-Para soporte y consultas, contactar al equipo de desarrollo de UNJBG.
+Uso exclusivo de la Universidad Nacional Jorge Basadre Grohmann (UNJBG).
