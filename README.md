@@ -7,7 +7,7 @@ Aplicación web para registrar y monitorear los proyectos de investigación de l
 - **Proyectos y equipos**: datos generales, estado y miembros con su rol (investigador principal, coinvestigador, tesistas, asistentes).
 - **Roles**: el **Monitor** ve y administra todos los proyectos y crea las cuentas de usuario; el **Investigador** ve solo los proyectos de cuyo equipo forma parte. Quien crea un proyecto queda como investigador principal.
 - **Importación de Excel** en los formatos de la UNJBG:
-  - Plan Operativo (hojas «anexo 5.1», «5.2», «5.3», «5.4»): datos generales, actividades con su cronograma mensual y programación financiera.
+  - Plan Operativo (hojas «anexo 5.1», «5.2», «5.3», «5.4»): datos generales, actividades por componente con su cronograma mensual, hitos con sus indicadores, pesos y montos (las fechas se calculan desde el inicio del proyecto) y programación financiera por rubro. Avisa si la programación no suma el presupuesto declarado.
   - Matriz de Hitos (hoja «3.1»): hitos e indicadores. Reimportar actualiza los hitos existentes.
   - Informe Trimestral (hojas «TRIM» y «FINANCIERO TRI»): avance técnico y gastos del trimestre.
 - **Compras y servicios**: seguimiento del expediente por las 11 oficinas, en orden, con fechas de ingreso y salida, días en cada oficina, responsable, observaciones, rechazo y reapertura. Cada cambio queda registrado en un historial.
@@ -64,7 +64,7 @@ Las pruebas usan SQLite por defecto. Para correrlas contra PostgreSQL, defina `D
 
 ## Pendiente
 
-- **Validar la importación con los archivos reales de la UNJBG.** El importador busca la fila de encabezados y tolera mayúsculas, tildes y espacios, pero los nombres de columna se basan en la descripción de los formatos y no en archivos reales.
+- **Validar la Matriz de Hitos y el Informe Trimestral con archivos reales.** El Plan Operativo ya se ajustó a un formato real de la UNJBG; los otros dos importadores se basan en la descripción de los formatos.
 - **Integración con Google Drive.** Hoy los documentos se guardan en el disco del servidor (`UPLOAD_DIR`).
 - **Informes en PDF/Excel.** `app/services/report_generator.py` tiene un borrador que aún no está conectado a ningún endpoint.
 - **Migraciones de base de datos** (Alembic). Las tablas se crean al arrancar; cambios en los modelos requieren migrar a mano.

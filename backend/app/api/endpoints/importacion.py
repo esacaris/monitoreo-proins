@@ -2,6 +2,9 @@
 Endpoints de Importación de Excel
 """
 import tempfile
+from datetime import timedelta
+
+from dateutil.relativedelta import relativedelta
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
@@ -13,6 +16,7 @@ from app.models.actividad import Actividad, ActividadMes
 from app.models.gasto import Gasto, ProgramacionFinanciera
 from app.models.hito import Hito, IndicadorHito
 from app.models.informe import AvanceTrimestralTecnico
+from app.models.proyecto import Proyecto
 from app.models.user import User
 from app.services.excel_importer import ExcelImporter
 
@@ -39,6 +43,42 @@ def _sin_datos(data: dict, *keys: str):
         )
 
 
+def _upsert_hitos(db: Session, proyecto: Proyecto, hitos: list) -> tuple[int, int, int]:
+    """Crea o actualiza hitos por número. Los informes y riesgos de un hito existente se conservan.
+
+    Si el Excel indica meses relativos (MES 1 … MES 6), las fechas se calculan desde el inicio del proyecto.
+    """
+    creados = actualizados = total_indicadores = 0
+    for datos in hitos:
+        datos = dict(datos)
+        indicadores = datos.pop("indicadores", [])
+        hito = db.query(Hito).filter(Hito.proyecto_id == proyecto.id, Hito.numero_hito == datos["numero_hito"]).first()
+        if hito:
+            actualizados += 1
+        else:
+            hito = Hito(proyecto_id=proyecto.id, numero_hito=datos["numero_hito"])
+            db.add(hito)
+            creados += 1
+        for campo, valor in datos.items():
+            if valor is not None:
+                setattr(hito, campo, valor)
+        if hito.mes_inicio and not datos.get("fecha_inicio"):
+            hito.fecha_inicio = proyecto.fecha_inicio + relativedelta(months=hito.mes_inicio - 1)
+        if hito.mes_fin and not datos.get("fecha_fin"):
+            hito.fecha_fin = proyecto.fecha_inicio + relativedelta(months=hito.mes_fin) - timedelta(days=1)
+        db.flush()
+
+        if indicadores:
+            db.query(IndicadorHito).filter(IndicadorHito.hito_id == hito.id).delete(synchronize_session=False)
+            for ind in indicadores:
+                db.add(IndicadorHito(hito_id=hito.id, **ind))
+            total_indicadores += len(indicadores)
+            avances = [ind["porcentaje_avance_fisico"] for ind in indicadores if ind.get("porcentaje_avance_fisico") is not None]
+            if avances:
+                hito.porcentaje_avance_fisico = round(sum(avances) / len(avances), 1)
+    return creados, actualizados, total_indicadores
+
+
 def _ya_existe(mensaje: str):
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
@@ -54,10 +94,14 @@ def import_plan_operativo(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    """Importar Plan Operativo (anexo 5.1, 5.2, 5.3 y 5.4)"""
+    """Importar Plan Operativo: datos generales (5.1), actividades (5.2), hitos (5.3) y programación financiera (5.4).
+
+    Los hitos se crean o actualizan por número; actividades y programación financiera requieren
+    `reemplazar` si ya existen.
+    """
     proyecto = check_project_access(proyecto_id, current_user, db)
     data = _parse(file, ExcelImporter.import_plan_operativo)
-    _sin_datos(data, "actividades", "programacion_financiera", "datos_generales")
+    _sin_datos(data, "actividades", "programacion_financiera", "hitos")
 
     existentes = proyecto.actividades or proyecto.programacion_financiera
     if existentes and not reemplazar:
@@ -86,6 +130,7 @@ def import_plan_operativo(
         for mes in prog["presupuesto_mensual"]:
             db.add(ProgramacionFinanciera(
                 proyecto_id=proyecto_id,
+                rubro=prog["rubro"],
                 clasificador=prog["clasificador"],
                 codigo=prog["codigo"],
                 denominacion_gasto=prog["denominacion_gasto"],
@@ -94,12 +139,17 @@ def import_plan_operativo(
             ))
             prog_creadas += 1
 
+    hitos_creados, hitos_actualizados, indicadores = _upsert_hitos(db, proyecto, data["hitos"])
     db.commit()
     return {
         "success": True,
         "message": "Plan operativo importado",
         "actividades_creadas": len(data["actividades"]),
-        "programacion_financiera_creada": prog_creadas,
+        "hitos_creados": hitos_creados,
+        "hitos_actualizados": hitos_actualizados,
+        "indicadores_creados": indicadores,
+        "partidas_presupuestales": len(data["programacion_financiera"]),
+        "presupuesto_programado": round(sum(m["monto"] for p in data["programacion_financiera"] for m in p["presupuesto_mensual"]), 2),
         "errores": data["errores"],
     }
 
@@ -116,31 +166,11 @@ def import_matriz_hitos(
     Si un hito con el mismo número ya existe, se actualizan sus datos y se reemplazan sus
     indicadores; sus informes y riesgos se conservan.
     """
-    check_project_access(proyecto_id, current_user, db)
+    proyecto = check_project_access(proyecto_id, current_user, db)
     data = _parse(file, ExcelImporter.import_matriz_hitos)
     _sin_datos(data, "hitos")
 
-    creados = actualizados = indicadores = 0
-    for hito_data in data["hitos"]:
-        hito = db.query(Hito).filter(Hito.proyecto_id == proyecto_id, Hito.numero_hito == hito_data["numero_hito"]).first()
-        if hito:
-            actualizados += 1
-            db.query(IndicadorHito).filter(IndicadorHito.hito_id == hito.id).delete(synchronize_session=False)
-        else:
-            hito = Hito(proyecto_id=proyecto_id, numero_hito=hito_data["numero_hito"])
-            db.add(hito)
-            creados += 1
-        hito.duracion_meses = hito_data["duracion_meses"]
-        hito.fecha_inicio = hito_data["fecha_inicio"]
-        hito.fecha_fin = hito_data["fecha_fin"]
-        db.flush()
-        for ind in hito_data["indicadores"]:
-            db.add(IndicadorHito(hito_id=hito.id, **ind))
-            indicadores += 1
-        if hito_data["indicadores"]:
-            avances = [ind["porcentaje_avance_fisico"] for ind in hito_data["indicadores"]]
-            hito.porcentaje_avance_fisico = round(sum(avances) / len(avances), 1)
-
+    creados, actualizados, indicadores = _upsert_hitos(db, proyecto, data["hitos"])
     db.commit()
     return {
         "success": True,

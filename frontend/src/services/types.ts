@@ -96,10 +96,25 @@ export interface Hito {
   duracion_meses: number | null
   fecha_inicio: string | null
   fecha_fin: string | null
+  mes_inicio: number | null
+  mes_fin: number | null
+  peso_fisico: number | null
+  peso_financiero: number | null
+  presupuesto: number | null
   porcentaje_avance_fisico: number
   porcentaje_avance_financiero: number
   estado: string
   indicadores: Indicador[]
+}
+
+export interface ProgramacionFinanciera {
+  id: number
+  rubro: string | null
+  clasificador: string | null
+  codigo: string | null
+  denominacion_gasto: string
+  mes: number
+  monto_programado: number
 }
 
 export interface Actividad {
@@ -109,6 +124,7 @@ export interface Actividad {
   unidad_medida: string | null
   cantidad_meta: number | null
   estado: string
+  medio_verificacion: string | null
   meses: { mes: number; programado: boolean }[]
 }
 

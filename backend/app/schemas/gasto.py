@@ -48,6 +48,7 @@ class Gasto(GastoBase):
 
 
 class ProgramacionFinancieraBase(BaseModel):
+    rubro: Optional[str] = None
     clasificador: Optional[str] = None
     codigo: Optional[str] = None
     denominacion_gasto: str

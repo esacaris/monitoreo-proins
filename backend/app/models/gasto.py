@@ -53,6 +53,7 @@ class ProgramacionFinanciera(Base):
     proyecto_id = Column(Integer, ForeignKey("proyectos.id"), nullable=False)
 
     # Clasificación
+    rubro = Column(String)  # p. ej. "MATERIALES E INSUMOS"
     clasificador = Column(String)
     codigo = Column(String)
     denominacion_gasto = Column(Text, nullable=False)

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Box, Button, IconButton, Typography } from '@mui/material'
-import { Add as AddIcon, Delete as DeleteIcon } from '@mui/icons-material'
+import { Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, IconButton, Typography } from '@mui/material'
+import { Add as AddIcon, Delete as DeleteIcon, ExpandMore as ExpandMoreIcon } from '@mui/icons-material'
 import FormDialog, { limpiar } from '../../components/FormDialog'
 import SimpleTable from '../../components/SimpleTable'
 import { proyectosApi, recursosApi } from '../../services/proyectoService'
 import { errorMessage } from '../../services/api'
-import type { Gasto } from '../../services/types'
+import type { Gasto, ProgramacionFinanciera } from '../../services/types'
 import { fecha, soles } from '../../utils/format'
 import useRefrescar from './useRefrescar'
 
@@ -18,6 +18,7 @@ export default function Presupuesto({ proyectoId }: { proyectoId: number }) {
   const refrescar = useRefrescar(proyectoId)
   const gastos = useQuery({ queryKey: ['gastos', proyectoId], queryFn: () => recursosApi.gastos(proyectoId) })
   const resumen = useQuery({ queryKey: ['resumen', proyectoId], queryFn: () => proyectosApi.resumen(proyectoId) })
+  const programacion = useQuery({ queryKey: ['programacion', proyectoId], queryFn: () => recursosApi.programacion(proyectoId) })
 
   const eliminar = async (g: Gasto) => {
     if (!window.confirm(`¿Eliminar el gasto «${g.descripcion_gasto}»?`)) return
@@ -40,7 +41,8 @@ export default function Presupuesto({ proyectoId }: { proyectoId: number }) {
           {r.presupuesto_programado > 0 ? ` (${r.porcentaje_ejecucion}% ejecutado)` : ' (importe el Plan Operativo para cargar la programación)'}
         </Typography>
       )}
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={1}>
+      {programacion.data && programacion.data.length > 0 && <ProgramacionPorRubro filas={programacion.data} />}
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={1} mt={programacion.data?.length ? 4 : 0}>
         <Typography variant="h6">Gastos registrados</Typography>
         <Button startIcon={<AddIcon />} onClick={() => setDialogo(true)}>Registrar gasto</Button>
       </Box>
@@ -86,6 +88,67 @@ export default function Presupuesto({ proyectoId }: { proyectoId: number }) {
           await refrescar('gastos')
         }}
       />
+    </Box>
+  )
+}
+
+interface Partida {
+  clave: string
+  denominacion: string
+  clasificador: string | null
+  total: number
+  meses: number[]
+}
+
+function ProgramacionPorRubro({ filas }: { filas: ProgramacionFinanciera[] }) {
+  const rubros = new Map<string, Map<string, Partida>>()
+  for (const f of filas) {
+    const rubro = f.rubro || 'Sin rubro'
+    const clave = [f.clasificador, f.codigo, f.denominacion_gasto].join('|')
+    const partidas = rubros.get(rubro) ?? new Map<string, Partida>()
+    const p = partidas.get(clave) ?? { clave, denominacion: f.denominacion_gasto, clasificador: f.clasificador, total: 0, meses: [] }
+    p.total += f.monto_programado
+    if (!p.meses.includes(f.mes)) p.meses.push(f.mes)
+    partidas.set(clave, p)
+    rubros.set(rubro, partidas)
+  }
+  const totalGeneral = filas.reduce((s, f) => s + f.monto_programado, 0)
+
+  return (
+    <Box>
+      <Typography variant="h6" gutterBottom>Programación financiera por rubro</Typography>
+      {[...rubros.entries()].map(([rubro, partidas]) => {
+        const lista = [...partidas.values()]
+        const total = lista.reduce((s, p) => s + p.total, 0)
+        return (
+          <Accordion key={rubro} disableGutters>
+            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+              <Box display="flex" justifyContent="space-between" flexGrow={1} gap={2} pr={1} flexWrap="wrap">
+                <Typography fontWeight={600}>{rubro}</Typography>
+                <Typography>
+                  {soles(total)}{' '}
+                  <Typography component="span" variant="body2" color="text.secondary">
+                    ({((total / totalGeneral) * 100).toFixed(1)}% · {lista.length} partidas)
+                  </Typography>
+                </Typography>
+              </Box>
+            </AccordionSummary>
+            <AccordionDetails>
+              <SimpleTable<Partida>
+                rows={lista}
+                rowKey={(p) => p.clave}
+                empty=""
+                columns={[
+                  { label: 'Descripción', render: (p) => p.denominacion },
+                  { label: 'Clasificador', render: (p) => p.clasificador || '—' },
+                  { label: 'Meses', render: (p) => p.meses.sort((a, b) => a - b).join(', ') },
+                  { label: 'Programado', align: 'right', render: (p) => soles(p.total) },
+                ]}
+              />
+            </AccordionDetails>
+          </Accordion>
+        )
+      })}
     </Box>
   )
 }

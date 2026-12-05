@@ -173,29 +173,103 @@ def _xlsx(hojas: dict) -> bytes:
     return buf.getvalue()
 
 
-def test_importar_plan_operativo_y_reemplazar(client, investigador, proyecto):
-    archivo = _xlsx({
-        "anexo 5.1": [["Facultad", "Ingeniería"], ["Objetivo general", "Desarrollar materiales"]],
-        "5.2": [["PROGRAMACIÓN TÉCNICA"], ["Componente", "Actividad", "Unidad de medida", "Cantidad", "Mes 1", "Mes 2", "Mes 3"],
-                [1, "Revisión bibliográfica", "informe", 1, "x", "x", None]],
-        "5.3": [["Clasificador", "Código", "Denominación del gasto", "MES 1", "MES 2"],
-                ["2.3.1", "01", "Reactivos", 1000, 500]],
+def _plan_operativo_unjbg() -> bytes:
+    """Réplica reducida del formato oficial: títulos, bloques por componente, meses «mes 01» y rubros."""
+    meses = [f"mes {m:02d}" for m in range(1, 7)]
+    MESES = [f"MES {m:02d}" for m in range(1, 7)]
+    return _xlsx({
+        "anexo 5.1": [
+            ["FORMATO DE PLAN OPERATIVO DEL PROYECTO"], [],
+            ["Objetivo General del Proyecto de Investigacion:", None, None, "Objetivo general de ejemplo"],
+            ["Facultad, Centro de investigacion y/o Instituto de investigación:", None, None, "Facultad de Ejemplo"],
+            ["Presupuesto del Proyecto:", None, "Nombre de la fuente", None, None, None, "Monto S/. "],
+            [None, None, "FUENTE DE EJEMPLO", None, None, None, 4000],
+        ],
+        "5.2": [
+            [None, "PROGRAMACIÓN TÉCNICA POR ACTIVIDADES"],
+            [None, "Componente 1", "COMPONENTE DE EJEMPLO"],
+            [None, "Actividades", "Meta física", None, "Meses"],
+            [None, None, "Unidad de medida", "Cantidad", *meses, "Indicadores"],
+            [None, "Actividad A", "Acta", 1, "X", None, None, None, None, None, "Verificación A"],
+            [None, "Actividad B", "Inventario", 2, None, None, None, None, None, "X", "Verificación B"],
+            [], [None, None, "Firma"],
+            [None, "Componente 1", "CIERRE DE EJEMPLO"],
+            [None, "Actividades", "Meta física", None, "Meses"],
+            [None, None, "Unidad de medida", "Cantidad", *meses],
+            [None, "Actividad C", "Informe", 1, None, None, None, None, None, "x"],
+        ],
+        "5.3": [
+            ["PROGRAMACION TÉCNICA POR HITOS"], [],
+            ["Hitos", "Duración (meses)", "Fechas", None, None, None, None, "Indicadores y Resultados al Hito", None, "% Avance Fisico", "% \nAvance Financiero", "Total S/."],
+            [None, None, "Inicio", "Fin", "Año", "Mes", "Día"],
+            ["Hito 1", 3, "MES 1", "MES 3", None, None, None, 1, "Indicador 1", 40, 75, 3000],
+            [None, None, None, None, None, None, None, 2, "Indicador 2"],
+            ["Hito 2", 3, "MES 4", "MES 6", None, None, None, 1, "Indicador 3", 60, 25, 1000],
+            ["TOTAL MESES", 6],
+        ],
+        "5.4": [
+            [None, None, "PROGRAMACIÓN FINANCIERA POR RUBRO DE GASTO"],
+            ["RUBRO DE GASTO Nº 01: SERVICIOS GENERALES"],
+            ["CLASIFICADOR", "CODIGO", "DESCRIPCION", "UM", "CANT", "P.U", *MESES, "PRESUPUESTO TOTAL"],
+            ["2.3. 9 9. 9 1\t", "00.00.0001", "SERVICIO DE EJEMPLO", "servicio", 2, 500, 500, None, None, None, None, 500, 1000],
+            [None, None, "TOTAL", None, None, None, 500, 0, 0, 0, 0, 500, 1000],
+            [None, None, "RUBRO DE GASTO Nº 02: EQUIPOS Y BIENES DURADEROS"],
+            ["CLASIFICADOR", "CODIGO", "DESCRIPCION", "UM", "CANT", "P.U", *MESES, "PRESUPUESTO TOTAL"],
+            ["2.6. 9 9. 9 1", "00.00.0002", "EQUIPO DE EJEMPLO", "Und", 1, 2500, 2500, None, None, None, None, None, 2500],
+            [None, None, None, None, None, None, None, None, None, None, None, None, "Firma"],
+            ["2.6. 9 9. 9 2", "00.00.0003", "MUEBLE DE EJEMPLO", "Und", 1, 500, None, 500, None, None, None, None, 500],
+            [None, None, "TOTAL", None, None, None, 2500, 500, 0, 0, 0, 0, 3000],
+            [None, None, "RESUMEN", None, None, None, *MESES],
+            [None, None, "TOTAL POR MES", None, None, None, 3000, 500, 0, 0, 0, 500],
+        ],
     })
-    url = f"{API}/importacion/plan-operativo/{proyecto['id']}"
-    r = client.post(url, headers=investigador, files={"file": ("plan.xlsx", archivo, XLSX)})
+
+
+def test_importar_plan_operativo_formato_unjbg(client, investigador, proyecto):
+    pid = proyecto["id"]
+    url = f"{API}/importacion/plan-operativo/{pid}"
+    archivo = {"file": ("plan.xlsx", _plan_operativo_unjbg(), XLSX)}
+    r = client.post(url, headers=investigador, files=archivo)
     assert r.status_code == 200, r.text
-    assert r.json()["actividades_creadas"] == 1
-    assert r.json()["programacion_financiera_creada"] == 2
+    data = r.json()
+    assert data["errores"] == []
+    assert data["actividades_creadas"] == 3
+    assert data["hitos_creados"] == 2 and data["indicadores_creados"] == 3
+    assert data["partidas_presupuestales"] == 3
+    assert data["presupuesto_programado"] == 4000
 
-    actividades = client.get(f"{API}/actividades/proyecto/{proyecto['id']}", headers=investigador).json()
-    assert [m["mes"] for m in actividades[0]["meses"]] == [1, 2]
-    assert client.get(f"{API}/proyectos/{proyecto['id']}", headers=investigador).json()["facultad"] == "Ingeniería"
-    assert client.get(f"{API}/proyectos/{proyecto['id']}/resumen", headers=investigador).json()["presupuesto_programado"] == 1500
+    actividades = client.get(f"{API}/actividades/proyecto/{pid}", headers=investigador).json()
+    por_nombre = {a["descripcion"]: a for a in actividades}
+    assert [m["mes"] for m in por_nombre["Actividad B"]["meses"]] == [6]
+    assert por_nombre["Actividad A"]["medio_verificacion"] == "Verificación A"
+    assert por_nombre["Actividad C"]["componente"] == 2
 
-    assert client.post(url, headers=investigador, files={"file": ("plan.xlsx", archivo, XLSX)}).status_code == 409
-    r = client.post(url, headers=investigador, params={"reemplazar": "true"}, files={"file": ("plan.xlsx", archivo, XLSX)})
-    assert r.status_code == 200
-    assert len(client.get(f"{API}/actividades/proyecto/{proyecto['id']}", headers=investigador).json()) == 1
+    hitos = client.get(f"{API}/hitos/proyecto/{pid}", headers=investigador).json()
+    assert [(h["mes_inicio"], h["mes_fin"]) for h in hitos] == [(1, 3), (4, 6)]
+    assert hitos[0]["fecha_inicio"] == "2024-01-01" and hitos[0]["fecha_fin"] == "2024-03-31"
+    assert hitos[1]["peso_fisico"] == 60 and hitos[1]["presupuesto"] == 1000
+    assert hitos[0]["porcentaje_avance_fisico"] == 0
+
+    prog = client.get(f"{API}/gastos/programacion/{pid}", headers=investigador).json()
+    assert {p["rubro"] for p in prog} == {"SERVICIOS GENERALES", "EQUIPOS Y BIENES DURADEROS"}
+    assert client.get(f"{API}/proyectos/{pid}", headers=investigador).json()["facultad"] == "Facultad de Ejemplo"
+
+    assert client.post(url, headers=investigador, files=archivo).status_code == 409
+    r = client.post(url, headers=investigador, params={"reemplazar": "true"}, files=archivo)
+    assert r.status_code == 200 and r.json()["hitos_actualizados"] == 2
+    assert len(client.get(f"{API}/actividades/proyecto/{pid}", headers=investigador).json()) == 3
+
+
+def test_plan_operativo_avisa_si_no_cuadra_el_presupuesto():
+    import tempfile
+    from app.services.excel_importer import ExcelImporter
+    contenido = _plan_operativo_unjbg()
+    with tempfile.NamedTemporaryFile(suffix=".xlsx") as f:
+        wb = openpyxl.load_workbook(io.BytesIO(contenido))
+        wb["anexo 5.1"]["G6"] = 5000
+        wb.save(f.name)
+        r = ExcelImporter.import_plan_operativo(f.name)
+    assert any("suma S/ 4,000.00" in e for e in r["errores"])
 
 
 def test_importar_informe_trimestral(client, investigador, proyecto):

@@ -21,6 +21,14 @@ class Hito(Base):
     duracion_meses = Column(Integer)
     fecha_inicio = Column(Date)
     fecha_fin = Column(Date)
+    # Meses relativos al inicio del proyecto (Plan Operativo, hoja 5.3)
+    mes_inicio = Column(Integer)
+    mes_fin = Column(Integer)
+
+    # Programación: peso del hito en el avance físico y financiero total, y monto asignado
+    peso_fisico = Column(Float)
+    peso_financiero = Column(Float)
+    presupuesto = Column(Float)
 
     # Porcentajes de avance
     porcentaje_avance_fisico = Column(Float, default=0.0)

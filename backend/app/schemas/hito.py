@@ -38,6 +38,11 @@ class HitoBase(BaseModel):
     duracion_meses: Optional[int] = None
     fecha_inicio: Optional[date] = None
     fecha_fin: Optional[date] = None
+    mes_inicio: Optional[int] = None
+    mes_fin: Optional[int] = None
+    peso_fisico: Optional[float] = None
+    peso_financiero: Optional[float] = None
+    presupuesto: Optional[float] = None
     porcentaje_avance_fisico: float = 0.0
     porcentaje_avance_financiero: float = 0.0
     porcentaje_avance_hito: float = 0.0

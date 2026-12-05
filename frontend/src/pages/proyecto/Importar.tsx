@@ -4,12 +4,13 @@ import { Alert, Box, Button, Card, CardContent, Checkbox, FormControlLabel, Grid
 import { Upload as UploadIcon } from '@mui/icons-material'
 import { importacionApi, TipoImportacion } from '../../services/proyectoService'
 import { errorMessage } from '../../services/api'
+import { soles } from '../../utils/format'
 
 const FORMATOS: { tipo: TipoImportacion; titulo: string; descripcion: string; reemplazable: boolean }[] = [
   {
     tipo: 'plan-operativo',
     titulo: 'Plan Operativo',
-    descripcion: 'Hojas «anexo 5.1» (datos generales), «5.2» (actividades) y «5.3»/«5.4» (programación financiera).',
+    descripcion: 'Hojas «anexo 5.1» (datos generales), «5.2» (actividades por componente), «5.3» (hitos e indicadores) y «5.4» (programación financiera por rubro).',
     reemplazable: true,
   },
   {
@@ -62,7 +63,7 @@ function Formato({ proyectoId, tipo, titulo, descripcion, reemplazable }: { proy
       })
       const conteos = Object.entries(r)
         .filter(([k, v]) => typeof v === 'number' && k !== 'success')
-        .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`)
+        .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${k.includes('presupuesto') ? soles(v as number) : v}`)
         .join(' · ')
       setResultado({ ok: true, texto: `${r.message ?? 'Importado'}. ${conteos}`, avisos: r.errores ?? [] })
       await queryClient.invalidateQueries({ predicate: (q) => q.queryKey.includes(proyectoId) || q.queryKey[0] === 'estadisticas' })
